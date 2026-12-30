@@ -7,6 +7,9 @@ on:
 
 permissions: {}
 
+env:
+  LLAMA_CPP_REF: v1.2.0
+
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -121,6 +124,47 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+  publish-llama-server-rpc:
+    needs: validate
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 이미지 메타데이터 생성
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ needs.validate.outputs.owner }}/llama-server-rpc
+          flavor: |
+            latest=auto
+          tags: |
+            type=raw,value=${{ env.LLAMA_CPP_REF }}
+            type=semver,pattern={{version}}
+            type=ref,event=tag
+
+      - name: llama-server-rpc 이미지 빌드 및 푸시
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.llama-server-rpc
+          platforms: linux/arm64
+          build-args: |
+            LLAMA_CPP_REF=${{ env.LLAMA_CPP_REF }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
   publish-helm-chart:
     needs:
       - validate
@@ -154,6 +198,7 @@ jobs:
     needs:
       - validate
       - publish-dra-image
+      - publish-llama-server-rpc
       - publish-helm-chart
     runs-on: macos-15
     permissions:
@@ -165,16 +210,20 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: macOS apple-gpu-hostd 빌드 및 링크 검증
+      - name: macOS apple-gpu-hostd 및 rpc-server 빌드·링크 검증
         env:
           VERSION: ${{ needs.validate.outputs.version }}
+          LLAMA_CPP_REF: ${{ env.LLAMA_CPP_REF }}
         run: |
           set -euo pipefail
           mkdir -p dist
           CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/apple-gpu-hostd ./cmd/apple-gpu-hostd
+          OUT_BIN=dist/rpc-server LLAMA_CPP_REF="$LLAMA_CPP_REF" ./scripts/build-rpc-server.sh
           file dist/apple-gpu-hostd | grep -q "arm64"
           otool -L dist/apple-gpu-hostd | grep -q "Metal.framework"
-          tar -czf "dist/apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz" -C dist apple-gpu-hostd
+          file dist/rpc-server | grep -q "arm64"
+          otool -L dist/rpc-server | grep -q "Metal.framework"
+          tar -czf "dist/apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz" -C dist apple-gpu-hostd rpc-server
           (cd dist && shasum -a 256 "apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz" > checksums.txt)
 
       - name: GitHub Release 발행 및 아티팩트 첨부
@@ -184,6 +233,7 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
           OWNER: ${{ needs.validate.outputs.owner }}
           PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+          LLAMA_CPP_REF: ${{ env.LLAMA_CPP_REF }}
         run: |
           set -euo pipefail
           ARCHIVE="dist/apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz"
@@ -195,8 +245,9 @@ jobs:
             NOTES="$(cat <<EOF
           ### Artifacts
           - DRA driver image: \`ghcr.io/${OWNER}/apple-gpu-dra-driver:${VERSION}\`
+          - Prebuilt RPC llama-server image: \`ghcr.io/${OWNER}/llama-server-rpc:${LLAMA_CPP_REF}\`
           - Helm OCI chart: \`oci://ghcr.io/${OWNER}/charts/apple-gpu-k8s-driver:${VERSION}\`
-          - macOS host daemon: \`apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz\` (\`checksums.txt\`)
+          - macOS host daemon + Metal \`rpc-server\`: \`apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz\` (\`checksums.txt\`)
 
           ### Install Helm Chart
           \`\`\`bash

@@ -54,7 +54,7 @@ DRA 드라이버 배포용 Helm 차트. `DeviceClass` 3종(`gpu.apple.com`, `app
 
 ### `deploy/k3d`, `deploy/docker`, `deploy/examples`
 
-격리된 `k3d-apple-gpu-dev` 클러스터 설정(containerd v3 CDI 드롭인), `apple-gpu-dra-driver` 멀티아키텍처 이미지 Dockerfile, 사용자 예제 매니페스트 5종(`pod-metal-service.yaml`, `pod-llama-rpc.yaml`, `deployment-openai-app.yaml`, `job-batch-summary.yaml`, `deployment-llama-gateway.yaml`)을 둔다.
+격리된 `k3d-apple-gpu-dev` 클러스터 설정(containerd v3 CDI 드롭인), `apple-gpu-dra-driver` 멀티아키텍처 Dockerfile(`Dockerfile.dra-driver`), `ggml-rpc` 활성화 `llama-server` Dockerfile(`Dockerfile.llama-server-rpc`), 사용자 예제 매니페스트 5종(`pod-metal-service.yaml`, `pod-llama-rpc.yaml`, `deployment-openai-app.yaml`, `job-batch-summary.yaml`, `deployment-llama-gateway.yaml`)을 둔다.
 
 ### `test/cmd/metal-echo-rpc`, `scripts`, `Formula`
 

@@ -27,7 +27,7 @@ tar -xzf "apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz"
 ./apple-gpu-hostd uninstall
 ```
 
-`apple-gpu-hostd install` creates `~/.config/apple-gpu-hostd/admin.token` (`0600`) and references `--admin-token-file` without embedding secrets in the plist. Pass `--rpc-server-bin <path>` if using `ggml-rpc` with a custom Metal-enabled `ggml-rpc-server` binary.
+`apple-gpu-hostd install` creates `~/.config/apple-gpu-hostd/admin.token` (`0600`) and references `--admin-token-file` without embedding secrets in the plist. Starting from `v0.2.0`, the release tarball and Homebrew package bundle a matching Metal-enabled `rpc-server` next to `apple-gpu-hostd`, and `DefaultConfig` auto-detects it. Pass `--rpc-server-bin <path>` only if you want to override it.
 
 > On OrbStack, `host.orb.internal` reaches macOS `127.0.0.1` directly—you do not need to bind `0.0.0.0`.
 

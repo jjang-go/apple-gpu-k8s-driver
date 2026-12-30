@@ -1,0 +1,38 @@
+# ggml-rpc 클라이언트가 활성화된 llama-server 컨테이너 이미지 (linux/arm64).
+# 빌드 예시:
+#   docker build --platform linux/arm64 -f deploy/docker/Dockerfile.llama-server-rpc -t llama-server-rpc:v1.2.0 .
+FROM debian:bookworm-slim AS builder
+
+ARG LLAMA_CPP_REF=v1.2.0
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      cmake \
+      git \
+      ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN git clone --depth 1 --branch "${LLAMA_CPP_REF}" https://github.com/ggml-org/llama.cpp.git /src
+
+RUN cmake -S /src -B /src/build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DGGML_RPC=ON \
+      -DGGML_NATIVE=OFF \
+      -DLLAMA_CURL=OFF \
+      -DLLAMA_BUILD_TESTS=OFF \
+      -DLLAMA_BUILD_EXAMPLES=OFF \
+      -DLLAMA_BUILD_SERVER=ON \
+    && cmake --build /src/build --target llama-server -j "$(nproc)"
+
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /src/build/bin/llama-server /usr/local/bin/llama-server
+
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/llama-server"]

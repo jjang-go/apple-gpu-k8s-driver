@@ -127,3 +127,30 @@ func TestInstallDryRunStatusUninstall(t *testing.T) {
 		t.Fatal("Uninstall 후 plist 파일이 남아 있습니다")
 	}
 }
+
+func TestDefaultConfigResolvesSiblingRPCServer(t *testing.T) {
+	dir := t.TempDir()
+	hostdBin := filepath.Join(dir, "apple-gpu-hostd")
+
+	// 형제 rpc-server가 없으면 기본값 "rpc-server" 유지
+	cfgWithout, err := DefaultConfig(hostdBin)
+	if err != nil {
+		t.Fatalf("DefaultConfig(형제 없음) 실패: %v", err)
+	}
+	if cfgWithout.RPCServerBin != "rpc-server" {
+		t.Fatalf("기본 RPCServerBin 불일치: got=%q want=%q", cfgWithout.RPCServerBin, "rpc-server")
+	}
+
+	// 형제 rpc-server가 있으면 절대 경로로 자동 선택
+	sibling := filepath.Join(dir, "rpc-server")
+	if err := os.WriteFile(sibling, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatalf("rpc-server 더미 생성 실패: %v", err)
+	}
+	cfgWith, err := DefaultConfig(hostdBin)
+	if err != nil {
+		t.Fatalf("DefaultConfig(형제 있음) 실패: %v", err)
+	}
+	if cfgWith.RPCServerBin != sibling {
+		t.Fatalf("형제 RPCServerBin 선택 실패: got=%q want=%q", cfgWith.RPCServerBin, sibling)
+	}
+}
