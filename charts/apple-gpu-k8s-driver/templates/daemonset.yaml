@@ -1,0 +1,86 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .Release.Name }}-dra-driver
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}-dra-driver
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: dra-driver
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            privileged: true
+          env:
+            - name: DRIVER_NAME
+              value: {{ .Values.driverName | quote }}
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: HOSTD_ENDPOINT
+              value: {{ .Values.hostd.endpoint | quote }}
+            - name: CDI_ROOT
+              value: {{ .Values.kubelet.cdiRoot | quote }}
+            - name: KUBELET_REGISTRAR_DIRECTORY_PATH
+              value: {{ .Values.kubelet.registrarDirectoryPath | quote }}
+            - name: KUBELET_PLUGINS_DIRECTORY_PATH
+              value: {{ .Values.kubelet.pluginsDirectoryPath | quote }}
+            - name: RECONCILE_INTERVAL
+              value: {{ .Values.reconcileInterval | quote }}
+            {{- if or .Values.hostd.adminToken .Values.hostd.existingSecretName }}
+            - name: APPLE_GPU_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hostd.existingSecretName | default (printf "%s-hostd-token" .Release.Name) }}
+                  key: token
+            {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: plugins-registry
+              mountPath: {{ .Values.kubelet.registrarDirectoryPath | quote }}
+            - name: plugins
+              mountPath: {{ .Values.kubelet.pluginsDirectoryPath | quote }}
+            - name: cdi
+              mountPath: {{ .Values.kubelet.cdiRoot | quote }}
+      volumes:
+        - name: plugins-registry
+          hostPath:
+            path: {{ .Values.kubelet.registrarDirectoryPath | quote }}
+            type: DirectoryOrCreate
+        - name: plugins
+          hostPath:
+            path: {{ .Values.kubelet.pluginsDirectoryPath | quote }}
+            type: DirectoryOrCreate
+        - name: cdi
+          hostPath:
+            path: {{ .Values.kubelet.cdiRoot | quote }}
+            type: DirectoryOrCreate
