@@ -35,7 +35,7 @@ spec:
       resourceClaimTemplateName: apple-gpu-llama
   containers:
     - name: app
-      image: <rpc-활성화-llama-server-이미지>
+      image: ghcr.io/jjang-go/llama-server-rpc:v1.2.0
       command: ["sh", "-c"]
       args:
         - exec llama-server -m /models/model.gguf --rpc "$GGML_RPC_SERVERS" -ngl 99 --host 0.0.0.0 --port 8080
@@ -79,7 +79,7 @@ helm lint charts/apple-gpu-k8s-driver
 
 - **OrbStack에서 `host.k3d.internal`이 `connection refused`로 실패**: OrbStack에서는 `host.k3d.internal`이 Linux VM 브리지 게이트웨이로 연결됩니다. macOS 호스트에 연결되는 `host.orb.internal`을 사용하세요(`DefaultEndpointCandidates`가 `host.orb.internal`을 우선 탐색합니다).
 - **Pod 안에 CDI 환경변수가 주입되지 않음**: containerd v3 설정 드롭인 [deploy/k3d/10-cdi.toml](../deploy/k3d/10-cdi.toml)이 `/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/10-cdi.toml`에 마운트되고 `enable_cdi = true`인지 확인하세요.
-- **공식 `ghcr.io/ggml-org/llama.cpp:server`가 `--rpc`를 무시함**: 업스트림 최소 `:server` 이미지는 `GGML_RPC=ON`이 꺼져 있을 수 있습니다. 동일한 `llama.cpp` 커밋에서 `-DGGML_RPC=ON`으로 `llama-server`와 `ggml-rpc-server`를 함께 빌드해야 합니다.
+- **공식 `ghcr.io/ggml-org/llama.cpp:server`가 `--rpc`를 무시함**: 업스트림 최소 `:server` 이미지는 `GGML_RPC=ON`이 꺼져 있을 수 있습니다. 동봉된 `rpc-server`와 동일한 `llama.cpp` 태그로 빌드된 `ghcr.io/jjang-go/llama-server-rpc:v1.2.0` 프리빌트 이미지를 사용하세요.
 - **Ollama를 Apple Metal로 쓸 수 있나요?**: 공식 Ollama는 외부 `--rpc` 옵션을 제공하지 않아 Linux Pod 안에서는 CPU로만 동작합니다. macOS 호스트에서 Ollama(`127.0.0.1:11434`)를 네이티브로 실행하고 Pod는 `gpu.apple.com/metal: 1` 또는 `deviceClassName: apple-gpu-service`로 배포하세요.
 
 ## 보안 참고

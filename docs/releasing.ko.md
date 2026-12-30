@@ -12,11 +12,12 @@
    git tag -a v0.2.0 -m "Release v0.2.0"
    git push origin v0.2.0
    ```
-3. 워크플로가 아래 4개 잡을 순차 실행합니다:
+3. 워크플로가 아래 5개 잡을 실행합니다:
    - `validate`: 태그와 `Chart.yaml` 버전 일치 확인, `go vet ./...`, `go test -race ./...`, `helm lint`
    - `publish-dra-image`: `ghcr.io/jjang-go/apple-gpu-dra-driver:<version>` 멀티아키텍처(`linux/arm64`, `linux/amd64`) 푸시
+   - `publish-llama-server-rpc`: `ubuntu-24.04-arm`에서 `ghcr.io/jjang-go/llama-server-rpc:<LLAMA_CPP_REF>` (`linux/arm64`, `-DGGML_RPC=ON`) 빌드 및 푸시
    - `publish-helm-chart`: `oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver:<version>` 패키징 및 푸시
-   - `publish-hostd-release`: `apple-gpu-hostd`(`darwin/arm64`, `Metal.framework` 링크) 빌드, `tar.gz`·`checksums.txt` GitHub Release 업로드 및 선택적 `jjang-go/homebrew-tap` 갱신
+   - `publish-hostd-release`: `apple-gpu-hostd` 및 Metal `rpc-server`(`darwin/arm64`, `Metal.framework` 링크) 빌드, `tar.gz`·`checksums.txt` GitHub Release 업로드 및 선택적 `jjang-go/homebrew-tap` 갱신
 
 ## GHCR 공개 설정 (최초 1회)
 

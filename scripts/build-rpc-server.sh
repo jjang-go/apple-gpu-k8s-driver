@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # macOS Apple Silicon용 Metal 활성화 llama.cpp rpc-server 빌드 헬퍼.
-# 결과물: ./bin/rpc-server
+# 기본값: LLAMA_CPP_REF=v1.2.0, OUT_BIN=./bin/rpc-server
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORKDIR="${TMPDIR:-/tmp}/llama-cpp-build-$$"
-OUT_BIN="${REPO_ROOT}/bin/rpc-server"
+LLAMA_CPP_REF="${LLAMA_CPP_REF:-v1.2.0}"
+OUT_BIN="${OUT_BIN:-${REPO_ROOT}/bin/rpc-server}"
 
 cleanup() {
   rm -rf "$WORKDIR"
@@ -17,8 +18,8 @@ if ! command -v cmake >/dev/null 2>&1; then
   exit 1
 fi
 
-mkdir -p "${REPO_ROOT}/bin"
-git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "$WORKDIR"
+mkdir -p "$(dirname "$OUT_BIN")"
+git clone --depth 1 --branch "$LLAMA_CPP_REF" https://github.com/ggml-org/llama.cpp.git "$WORKDIR"
 cmake -S "$WORKDIR" -B "$WORKDIR/build" \
   -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=OFF \
@@ -39,4 +40,4 @@ else
 fi
 
 chmod +x "$OUT_BIN"
-echo "빌드 완료: $OUT_BIN"
+echo "빌드 완료: $OUT_BIN (llama.cpp ${LLAMA_CPP_REF})"

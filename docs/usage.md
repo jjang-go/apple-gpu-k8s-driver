@@ -35,7 +35,7 @@ spec:
       resourceClaimTemplateName: apple-gpu-llama
   containers:
     - name: app
-      image: <your-rpc-enabled-llama-server-image>
+      image: ghcr.io/jjang-go/llama-server-rpc:v1.2.0
       command: ["sh", "-c"]
       args:
         - exec llama-server -m /models/model.gguf --rpc "$GGML_RPC_SERVERS" -ngl 99 --host 0.0.0.0 --port 8080
@@ -79,7 +79,7 @@ helm lint charts/apple-gpu-k8s-driver
 
 - **`host.k3d.internal` returns `connection refused` on OrbStack**: On OrbStack, `host.k3d.internal` points to the Linux VM bridge gateway rather than macOS. Use `host.orb.internal` instead (`DefaultEndpointCandidates` probes `host.orb.internal` first).
 - **CDI environment variables are missing inside the Pod**: Ensure containerd v3 loads [deploy/k3d/10-cdi.toml](../deploy/k3d/10-cdi.toml) under `/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/10-cdi.toml` with `enable_cdi = true`.
-- **Official `ghcr.io/ggml-org/llama.cpp:server` ignores `--rpc`**: Upstream minimal `:server` images do not always compile `GGML_RPC=ON`. Build matching `llama-server` and `ggml-rpc-server` binaries from the same `llama.cpp` commit with `-DGGML_RPC=ON`.
+- **Official `ghcr.io/ggml-org/llama.cpp:server` ignores `--rpc`**: Upstream minimal `:server` images do not always compile `GGML_RPC=ON`. Use our prebuilt matching image `ghcr.io/jjang-go/llama-server-rpc:v1.2.0` (built from the same `llama.cpp` tag as the bundled `rpc-server`).
 - **Can I run Ollama with Apple Metal?** Not directly inside a Linux Pod via `ggml-rpc`, because official Ollama does not expose an RPC backend flag. Run Ollama natively on macOS (`127.0.0.1:11434`) and deploy Pods with `gpu.apple.com/metal: 1` or `deviceClassName: apple-gpu-service`.
 
 ## Security Notes

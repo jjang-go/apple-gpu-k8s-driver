@@ -34,6 +34,7 @@ class AppleGpuHostd < Formula
 
   def install
     bin.install "apple-gpu-hostd"
+    bin.install "rpc-server" if File.exist?("rpc-server")
   end
 
   def caveats

@@ -1,6 +1,5 @@
 # apple-gpu-rpc DeviceClass를 사용해 cel·opaque 설정 없이 ggml-rpc GPU 메모리를 요청하는 예제.
 # 기본 4Gi로 충분하면 resources.limits: { gpu.apple.com/rpc: 1 } 2줄만 사용해도 된다.
-# 참고: 공식 ghcr.io/ggml-org/llama.cpp:server 이미지는 -DGGML_RPC=ON이 꺼져 있을 수 있다.
 apiVersion: resource.k8s.io/v1
 kind: ResourceClaimTemplate
 metadata:
@@ -27,7 +26,7 @@ spec:
       resourceClaimTemplateName: apple-gpu-llama
   containers:
     - name: app
-      image: ghcr.io/ggml-org/llama.cpp:server
+      image: ghcr.io/jjang-go/llama-server-rpc:v1.2.0
       command: ["sh", "-c"]
       args:
         - exec llama-server -m /models/model.gguf --rpc "$GGML_RPC_SERVERS" -ngl 99 --host 0.0.0.0 --port 8080

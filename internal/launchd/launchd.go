@@ -43,17 +43,25 @@ func (execRunner) Run(ctx context.Context, name string, args ...string) (string,
 }
 
 // DefaultConfig는 현재 사용자 홈 디렉터리 기준 기본 LaunchAgent 설정을 반환한다.
+// 실행 파일과 같은 디렉터리에 rpc-server가 있으면 해당 절대 경로를 기본값으로 사용한다.
 func DefaultConfig(binaryPath string) (Config, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return Config{}, fmt.Errorf("홈 디렉터리 확인 실패: %w", err)
+	}
+	rpcServerBin := "rpc-server"
+	if binaryPath != "" {
+		candidate := filepath.Join(filepath.Dir(binaryPath), "rpc-server")
+		if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+			rpcServerBin = candidate
+		}
 	}
 	return Config{
 		BinaryPath:           binaryPath,
 		ListenAddr:           "127.0.0.1:9443",
 		RPCBindHost:          "127.0.0.1",
 		AdvertiseHost:        "host.orb.internal",
-		RPCServerBin:         "rpc-server",
+		RPCServerBin:         rpcServerBin,
 		MetalServiceUpstream: "http://127.0.0.1:11434",
 		TokenFile:            filepath.Join(home, ".config", "apple-gpu-hostd", "admin.token"),
 		PlistPath:            filepath.Join(home, "Library", "LaunchAgents", Label+".plist"),

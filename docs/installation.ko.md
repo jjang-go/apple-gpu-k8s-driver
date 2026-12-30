@@ -27,7 +27,7 @@ tar -xzf "apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz"
 ./apple-gpu-hostd uninstall
 ```
 
-`apple-gpu-hostd install`은 `~/.config/apple-gpu-hostd/admin.token`(`0600`)을 생성하고 plist에는 `--admin-token-file` 경로만 기록합니다. Metal이 활성화된 별도 `ggml-rpc-server` 바이너리를 쓰려면 `--rpc-server-bin <경로>`를 전달하세요.
+`apple-gpu-hostd install`은 `~/.config/apple-gpu-hostd/admin.token`(`0600`)을 생성하고 plist에는 `--admin-token-file` 경로만 기록합니다. `v0.2.0`부터는 릴리스 아카이브와 Homebrew 패키지에 버전이 맞는 Metal `rpc-server`가 `apple-gpu-hostd` 옆에 함께 동봉되며 `DefaultConfig`가 이를 자동 탐지합니다. 별도 바이너리를 쓸 때만 `--rpc-server-bin <경로>`를 지정하세요.
 
 > OrbStack에서는 `host.orb.internal`이 macOS `127.0.0.1`에 바로 닿으므로 `0.0.0.0`으로 열 필요가 없습니다.
 
