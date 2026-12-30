@@ -304,4 +304,4 @@ helm lint charts/apple-gpu-k8s-driver
 
 ## License
 
-Project license is not yet selected (TBD). Third-party notices are recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Licensed under the [Apache License 2.0](LICENSE). Third-party notices are recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

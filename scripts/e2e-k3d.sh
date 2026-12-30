@@ -92,7 +92,8 @@ curl -sf "http://127.0.0.1:${HOSTD_PORT}/v1/healthz" && echo ""
 
 echo "=== 4. 격리된 k3d 클러스터 생성 (${CLUSTER_NAME}) ==="
 k3d cluster delete "$CLUSTER_NAME" >/dev/null 2>&1 || true
-k3d cluster create --config deploy/k3d/cluster.yaml
+k3d cluster create --config deploy/k3d/cluster.yaml \
+  --volume "${REPO_ROOT}/deploy/k3d/10-cdi.toml:/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/10-cdi.toml@server:*"
 k3d kubeconfig get "$CLUSTER_NAME" > "$KUBECONFIG_PATH"
 export KUBECONFIG="$KUBECONFIG_PATH"
 

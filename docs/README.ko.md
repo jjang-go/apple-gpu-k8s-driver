@@ -304,4 +304,4 @@ helm lint charts/apple-gpu-k8s-driver
 
 ## 라이선스
 
-프로젝트 라이선스는 아직 확정되지 않았습니다(TBD). 서드파티 고지는 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)를 참고하세요.
+이 프로젝트는 [Apache License 2.0](../LICENSE)에 따라 배포됩니다. 서드파티 고지는 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)를 참고하세요.
