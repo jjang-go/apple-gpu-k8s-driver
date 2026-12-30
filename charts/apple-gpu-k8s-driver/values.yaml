@@ -1,0 +1,23 @@
+image:
+  repository: apple-gpu-dra-driver
+  tag: dev
+  pullPolicy: IfNotPresent
+
+driverName: gpu.apple.com
+
+hostd:
+  # 비워 두면 host.k3d.internal, host.orb.internal, host.docker.internal 등을 자동 탐지한다.
+  endpoint: ""
+  adminToken: ""
+  existingSecretName: ""
+
+kubelet:
+  registrarDirectoryPath: /var/lib/kubelet/plugins_registry
+  pluginsDirectoryPath: /var/lib/kubelet/plugins
+  cdiRoot: /var/run/cdi
+
+reconcileInterval: 5m
+
+resources: {}
+nodeSelector: {}
+tolerations: []

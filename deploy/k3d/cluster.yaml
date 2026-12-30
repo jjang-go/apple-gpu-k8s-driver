@@ -1,0 +1,18 @@
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: apple-gpu-dev
+servers: 1
+agents: 0
+image: rancher/k3s:v1.36.4-k3s1
+volumes:
+  - volume: /Volumes/SSDP411TB/projects/apple-gpu-k8s-driver/deploy/k3d/10-cdi.toml:/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/10-cdi.toml:ro
+    nodeFilters:
+      - server:*
+options:
+  k3d:
+    wait: true
+    timeout: "90s"
+  kubeconfig:
+    updateDefaultKubeconfig: false
+    switchCurrentContext: false

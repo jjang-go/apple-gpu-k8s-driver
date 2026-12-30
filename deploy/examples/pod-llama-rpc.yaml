@@ -1,0 +1,45 @@
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: apple-gpu-llama
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: gpu.apple.com
+            capacity:
+              requests:
+                memory: 8Gi
+      config:
+        - requests: ["gpu"]
+          opaque:
+            driver: gpu.apple.com
+            parameters:
+              mode: ggml-rpc
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: llama-rpc-demo
+spec:
+  restartPolicy: Never
+  resourceClaims:
+    - name: gpu
+      resourceClaimTemplateName: apple-gpu-llama
+  containers:
+    - name: app
+      image: ghcr.io/ggml-org/llama.cpp:server
+      args:
+        - "--rpc"
+        - "$(GGML_RPC_SERVERS)"
+        - "-ngl"
+        - "99"
+        - "--host"
+        - "0.0.0.0"
+        - "--port"
+        - "8080"
+      resources:
+        claims:
+          - name: gpu
