@@ -1,36 +1,11 @@
-apiVersion: resource.k8s.io/v1
-kind: ResourceClaimTemplate
-metadata:
-  name: apple-gpu-metal-service
-spec:
-  spec:
-    devices:
-      requests:
-        - name: gpu
-          exactly:
-            deviceClassName: gpu.apple.com
-            selectors:
-              - cel:
-                  expression: "device.attributes['gpu.apple.com'].metalService == true"
-            capacity:
-              requests:
-                memory: 4Gi
-      config:
-        - requests: ["gpu"]
-          opaque:
-            driver: gpu.apple.com
-            parameters:
-              mode: metal-service
----
+# NVIDIA식 2줄 문법(resources.limits)으로 호스트 Metal 서비스(Ollama/MLX 등)를 호출하는 예제.
+# Kubernetes 1.36+(DRAExtendedResource Beta 기본 활성) 및 apple-gpu-service DeviceClass가 필요하다.
 apiVersion: v1
 kind: Pod
 metadata:
   name: metal-service-demo
 spec:
   restartPolicy: Never
-  resourceClaims:
-    - name: gpu
-      resourceClaimTemplateName: apple-gpu-metal-service
   containers:
     - name: app
       image: curlimages/curl:8.11.1
@@ -42,5 +17,5 @@ spec:
             -H "Content-Type: application/json" \
             -d '{"model":"qwen2.5:3b","messages":[{"role":"user","content":"Say hello in Korean."}]}'
       resources:
-        claims:
-          - name: gpu
+        limits:
+          gpu.apple.com/metal: 1

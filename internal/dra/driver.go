@@ -211,15 +211,28 @@ func (d *Driver) HandleError(ctx context.Context, err error, msg string) {
 
 func parseOpaqueConfig(configs []resourceapi.DeviceAllocationConfiguration, driverName string) (OpaqueConfig, error) {
 	var out OpaqueConfig
-	for _, cfg := range configs {
-		if cfg.Opaque == nil || cfg.Opaque.Driver != driverName {
-			continue
-		}
-		if len(cfg.Opaque.Parameters.Raw) == 0 {
-			continue
+	apply := func(cfg resourceapi.DeviceAllocationConfiguration) error {
+		if cfg.Opaque == nil || cfg.Opaque.Driver != driverName || len(cfg.Opaque.Parameters.Raw) == 0 {
+			return nil
 		}
 		if err := json.Unmarshal(cfg.Opaque.Parameters.Raw, &out); err != nil {
-			return OpaqueConfig{}, fmt.Errorf("opaque 설정 디코딩 실패: %w", err)
+			return fmt.Errorf("opaque 설정 디코딩 실패: %w", err)
+		}
+		return nil
+	}
+	// DeviceClass 기본 설정(FromClass)을 먼저 적용하고, Claim별 설정(FromClaim 등)으로 덮어쓴다.
+	for _, cfg := range configs {
+		if cfg.Source == resourceapi.AllocationConfigSourceClass {
+			if err := apply(cfg); err != nil {
+				return OpaqueConfig{}, err
+			}
+		}
+	}
+	for _, cfg := range configs {
+		if cfg.Source != resourceapi.AllocationConfigSourceClass {
+			if err := apply(cfg); err != nil {
+				return OpaqueConfig{}, err
+			}
 		}
 	}
 	return out, nil

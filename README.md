@@ -245,9 +245,37 @@ kubectl get resourceslices
 
 ## Usage Examples
 
-### Deploy a Pod with a GPU `ResourceClaim`
+### NVIDIA-style 2-line Quickstart (Kubernetes 1.36+)
 
-Because CDI injects `GGML_RPC_SERVERS` at container runtime (not as a Pod-spec env var), expand `$GGML_RPC_SERVERS` inside `sh -c`:
+With `DRAExtendedResource` (Beta, enabled by default in Kubernetes 1.36+), the Helm chart maps `apple-gpu-service` to `gpu.apple.com/metal` and `apple-gpu-rpc` to `gpu.apple.com/rpc`. No `ResourceClaimTemplate`, CEL selector, or `opaque` config is required—just add 2 lines to `resources.limits` (default `4Gi` unified memory budget):
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: metal-service-demo
+spec:
+  restartPolicy: Never
+  containers:
+    - name: app
+      image: curlimages/curl:8.11.1
+      command: ["sh", "-c"]
+      args:
+        - |
+          curl -sf "${OPENAI_BASE_URL}/chat/completions" \
+            -H "Authorization: Bearer ${OPENAI_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{"model":"qwen2.5:3b","messages":[{"role":"user","content":"Say hello in Korean."}]}'
+      resources:
+        limits:
+          gpu.apple.com/metal: 1
+```
+
+> Use `gpu.apple.com/rpc: 1` for `ggml-rpc` mode. On Kubernetes 1.34–1.35, set `deviceClasses.service.extendedResourceName=""` / `deviceClasses.rpc.extendedResourceName=""` and use `ResourceClaimTemplate` below.
+
+### Request a Custom Memory Budget (`apple-gpu-service` / `apple-gpu-rpc`)
+
+Because `apple-gpu-service` and `apple-gpu-rpc` embed the mode and CEL selectors, you only need to specify the memory request—no `cel` or `opaque` blocks needed. For `ggml-rpc`, expand CDI-injected `$GGML_RPC_SERVERS` inside `sh -c`:
 
 ```yaml
 apiVersion: resource.k8s.io/v1
@@ -260,10 +288,10 @@ spec:
       requests:
         - name: gpu
           exactly:
-            deviceClassName: gpu.apple.com
+            deviceClassName: apple-gpu-rpc
             capacity:
               requests:
-                memory: 4Gi
+                memory: 8Gi
 ---
 apiVersion: v1
 kind: Pod
@@ -285,7 +313,13 @@ spec:
           - name: gpu
 ```
 
-See [deploy/examples/pod-llama-rpc.yaml](deploy/examples/pod-llama-rpc.yaml) for the `ggml-rpc` starter manifest and [deploy/examples/pod-metal-service.yaml](deploy/examples/pod-metal-service.yaml) for the `metal-service` (Ollama / OpenAI-compatible proxy) starter manifest.
+#### Ready-to-use manifests (`deploy/examples/`)
+
+- [pod-metal-service.yaml](deploy/examples/pod-metal-service.yaml) — 2-line `gpu.apple.com/metal: 1` Pod
+- [pod-llama-rpc.yaml](deploy/examples/pod-llama-rpc.yaml) — `apple-gpu-rpc` Pod with custom `8Gi` memory
+- [deployment-openai-app.yaml](deploy/examples/deployment-openai-app.yaml) — 2-line Python HTTP API Deployment + Service
+- [job-batch-summary.yaml](deploy/examples/job-batch-summary.yaml) — Batch inference `Job` with `apple-gpu-service` (`8Gi`)
+- [deployment-llama-gateway.yaml](deploy/examples/deployment-llama-gateway.yaml) — Shared `llama-server` gateway Deployment + Service (`apple-gpu-rpc`)
 
 ### Scrape Prometheus metrics
 
@@ -304,7 +338,7 @@ helm lint charts/apple-gpu-k8s-driver
 ./scripts/e2e-k3d.sh
 ```
 
-`scripts/e2e-k3d.sh` creates a temporary `k3d-apple-gpu-dev` cluster using `/tmp/apple-gpu-dev.kubeconfig` (never modifying `~/.kube/config` or existing clusters), verifies `ResourceSlice` publication, CDI injection, host communication, over-budget `Pending` scheduling, automatic failover after Pod deletion, full lease cleanup, and `metal-service` proxy auth / `/metrics` / token revocation, then deletes all temporary resources.
+`scripts/e2e-k3d.sh` creates a temporary `k3d-apple-gpu-dev` cluster using `/tmp/apple-gpu-dev.kubeconfig` (never modifying `~/.kube/config` or existing clusters), verifies `ResourceSlice` publication, CDI injection, host communication, over-budget `Pending` scheduling, automatic failover after Pod deletion, full lease cleanup, `metal-service` proxy auth / `/metrics` / token revocation, and NVIDIA-style 2-line `extendedResourceName` (`gpu.apple.com/metal: 1`, `gpu.apple.com/rpc: 1`), then deletes all temporary resources.
 
 ## Troubleshooting
 
