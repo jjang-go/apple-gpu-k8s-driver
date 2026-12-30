@@ -1,0 +1,29 @@
+# 비밀 파일 (dev-harness)
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+!.env.dist
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+
+# Go / macOS
+bin/
+*.test
+*.out
+.DS_Store
+
+# Local tools
+.codegraph/
+.omc/
+.claude/settings.local.json
+.claude/.cc-writes/
