@@ -1,6 +1,7 @@
 image:
-  repository: apple-gpu-dra-driver
-  tag: dev
+  repository: ghcr.io/jjang-go/apple-gpu-dra-driver
+  # 비워 두면 Chart.yaml의 appVersion을 기본 태그로 사용한다.
+  tag: ""
   pullPolicy: IfNotPresent
 
 driverName: gpu.apple.com

@@ -105,7 +105,7 @@ func TestInstallDryRunStatusUninstall(t *testing.T) {
 	if _, err := os.Stat(cfg.PlistPath); !os.IsNotExist(err) {
 		t.Fatal("dry-run에서 plist 파일이 생성되었습니다")
 	}
-	if !strings.Contains(out, "host.orb.internal:9443") {
+	if !strings.Contains(out, "host.orb.internal:9443") || !strings.Contains(out, "oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver") {
 		t.Fatalf("안내 문구 누락:\n%s", out)
 	}
 

@@ -65,7 +65,56 @@ A separate 22-second sustained 2-slot run with `Qwen2.5-3B-Instruct` Q4_K_M (2.0
 
 ## Installation
 
-### 1. Build `apple-gpu-hostd` and verify Metal detection
+### Option A: Install from GitHub Release & GHCR OCI Chart (Recommended)
+
+#### 1. Download `apple-gpu-hostd` and verify checksum
+
+```bash
+VERSION=0.1.0
+BASE_URL="https://github.com/jjang-go/apple-gpu-k8s-driver/releases/download/v${VERSION}"
+curl -fsSLO "${BASE_URL}/apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz"
+curl -fsSLO "${BASE_URL}/checksums.txt"
+shasum -a 256 -c checksums.txt
+tar -xzf "apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz"
+./apple-gpu-hostd --print-device
+```
+
+#### 2. Start `apple-gpu-hostd` or install as a `LaunchAgent`
+
+```bash
+export APPLE_GPU_ADMIN_TOKEN="$(openssl rand -hex 24)"
+./apple-gpu-hostd install --dry-run   # preview plist & Helm commands
+./apple-gpu-hostd install
+./apple-gpu-hostd status
+```
+
+> By default `apple-gpu-hostd install` creates `~/.config/apple-gpu-hostd/admin.token` (`0600`) and references `--admin-token-file` without embedding secrets in the plist. Pass `--rpc-server-bin <path>` if using `ggml-rpc` with a custom Metal-enabled `ggml-rpc-server` binary.
+
+#### 3. Create the token Secret and install the Helm OCI chart
+
+```bash
+kubectl create namespace apple-gpu-system
+kubectl create secret generic apple-gpu-hostd-token \
+  --namespace apple-gpu-system \
+  --from-file=token="$HOME/.config/apple-gpu-hostd/admin.token"
+
+helm upgrade --install apple-gpu \
+  oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver \
+  --version 0.1.0 \
+  --namespace apple-gpu-system \
+  --set hostd.endpoint=http://host.orb.internal:9443 \
+  --set hostd.existingSecretName=apple-gpu-hostd-token
+```
+
+This chart pulls `ghcr.io/jjang-go/apple-gpu-dra-driver:0.1.0` automatically (`image.tag` defaults to `Chart.yaml` `appVersion`). Verify that the GPU `ResourceSlice` is published:
+
+```bash
+kubectl get resourceslices
+```
+
+### Option B: Build from Source / Local Development
+
+#### 1. Build `apple-gpu-hostd` and verify Metal detection
 
 ```bash
 go build -o bin/apple-gpu-hostd ./cmd/apple-gpu-hostd
@@ -90,7 +139,7 @@ Example output:
 }
 ```
 
-### 2. Build standalone Metal `ggml-rpc-server` (for real LLM inference)
+#### 2. Build standalone Metal `ggml-rpc-server` (for real LLM inference)
 
 ```bash
 ./scripts/build-rpc-server.sh
@@ -98,7 +147,7 @@ Example output:
 
 This builds a static Apple Silicon Metal `ggml-rpc-server` binary at `bin/rpc-server`.
 
-### 3. Start `apple-gpu-hostd` on loopback (or install as a `LaunchAgent`)
+#### 3. Start `apple-gpu-hostd` on loopback (or install as a `LaunchAgent`)
 
 Run in the foreground:
 
@@ -123,11 +172,12 @@ Or install as a persistent macOS `LaunchAgent` (creates `~/.config/apple-gpu-hos
 
 > On OrbStack, `host.orb.internal` reaches macOS `127.0.0.1` directly—you do not need to bind `0.0.0.0`.
 
-### 4. Build the `apple-gpu-dra-driver` image
+#### 4. Build the `apple-gpu-dra-driver` image
 
 ```bash
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
-docker build -f deploy/docker/Dockerfile.dra-driver -t apple-gpu-dra-driver:dev .
+mkdir -p bin/linux/arm64
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/linux/arm64/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
+docker build --platform linux/arm64 -f deploy/docker/Dockerfile.dra-driver -t apple-gpu-dra-driver:dev .
 ```
 
 If using `k3d`, import the image into your cluster:
@@ -136,7 +186,7 @@ If using `k3d`, import the image into your cluster:
 k3d image import apple-gpu-dra-driver:dev -c <your-cluster-name>
 ```
 
-### 5. Create the token Secret and install the Helm chart
+#### 5. Create the token Secret and install the local Helm chart
 
 ```bash
 kubectl create namespace apple-gpu-system
@@ -146,6 +196,8 @@ kubectl create secret generic apple-gpu-hostd-token \
 
 helm upgrade --install apple-gpu ./charts/apple-gpu-k8s-driver \
   --namespace apple-gpu-system \
+  --set image.repository=apple-gpu-dra-driver \
+  --set image.tag=dev \
   --set hostd.endpoint=http://host.orb.internal:9443 \
   --set hostd.existingSecretName=apple-gpu-hostd-token
 ```
@@ -230,6 +282,17 @@ helm lint charts/apple-gpu-k8s-driver
   - `metal-service` proxy requests require a valid, non-expired per-Claim token (`Authorization: Bearer` or `X-API-Key`), strip client auth headers before forwarding upstream, and revoke immediately when the Pod/lease is deleted.
   - `ggml-rpc` has no per-packet token authentication upstream, so it relies on local loopback isolation.
   - Prefer `APPLE_GPU_ADMIN_TOKEN` / `APPLE_GPU_ADMIN_TOKEN_FILE` and `hostd.existingSecretName` over CLI flags or `--set hostd.adminToken`.
+
+## Release Process
+
+1. Update both `version` and `appVersion` in [charts/apple-gpu-k8s-driver/Chart.yaml](charts/apple-gpu-k8s-driver/Chart.yaml) to match the target SemVer (e.g., `0.1.0`).
+2. Push a matching Git tag (e.g., `git tag v0.1.0 && git push origin v0.1.0`).
+3. [.github/workflows/release.yml](.github/workflows/release.yml) validates the tag and chart, then publishes:
+   - Multi-arch DRA image: `ghcr.io/jjang-go/apple-gpu-dra-driver:<version>` (`linux/arm64`, `linux/amd64`)
+   - Helm OCI chart: `oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver:<version>`
+   - GitHub Release macOS binary: `apple-gpu-hostd_<version>_darwin_arm64.tar.gz` and `checksums.txt`
+
+> Newly created GHCR packages default to **Private**. After the first release push, switch package visibility to **Public** once in GitHub Packages settings to allow unauthenticated `helm install` and image pulls.
 
 ## Additional Documentation
 

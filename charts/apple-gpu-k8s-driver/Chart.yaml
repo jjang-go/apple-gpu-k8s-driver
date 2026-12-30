@@ -4,3 +4,8 @@ description: Kubernetes DRA driver exposing macOS Apple Silicon Metal GPUs via a
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
+home: https://github.com/jjang-go/apple-gpu-k8s-driver
+sources:
+  - https://github.com/jjang-go/apple-gpu-k8s-driver
+annotations:
+  org.opencontainers.image.source: https://github.com/jjang-go/apple-gpu-k8s-driver

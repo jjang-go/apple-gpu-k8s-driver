@@ -34,7 +34,7 @@ cleanup() {
     wait "$HOSTD_PID" 2>/dev/null || true
   fi
   k3d cluster delete "$CLUSTER_NAME" >/dev/null 2>&1 || true
-  rm -f "$KUBECONFIG_PATH" "$HOSTD_BIN" "$ECHO_BIN" "$HOSTD_LOG" "${REPO_ROOT}/bin/apple-gpu-dra-driver"
+  rm -f "$KUBECONFIG_PATH" "$HOSTD_BIN" "$ECHO_BIN" "$HOSTD_LOG" "${REPO_ROOT}/bin/linux/arm64/apple-gpu-dra-driver"
   echo "=== 정리 완료 (exit=${rc}) ==="
   exit "$rc"
 }
@@ -43,11 +43,11 @@ trap cleanup EXIT
 cd "$REPO_ROOT"
 
 echo "=== 1. 바이너리 및 DRA 이미지 빌드 ==="
-mkdir -p bin
+mkdir -p bin/linux/arm64
 go build -o "$HOSTD_BIN" ./cmd/apple-gpu-hostd
 go build -o "$ECHO_BIN" ./test/cmd/metal-echo-rpc
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
-docker build -f deploy/docker/Dockerfile.dra-driver -t "$IMAGE_TAG" .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/linux/arm64/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
+docker build --platform linux/arm64 -f deploy/docker/Dockerfile.dra-driver -t "$IMAGE_TAG" .
 
 echo "=== 2. 모의 metal-service 업스트림 시작 (127.0.0.1:${UPSTREAM_PORT}) ==="
 python3 - "$UPSTREAM_PORT" <<'PY' >/dev/null 2>&1 &

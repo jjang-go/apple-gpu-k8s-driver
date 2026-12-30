@@ -220,7 +220,7 @@ func k8sInstallHint(tokenFile, advertiseHost, listenAddr string) string {
 kubectl create secret generic apple-gpu-hostd-token \
   --namespace apple-gpu-system \
   --from-file=token=%s
-helm upgrade --install apple-gpu ./charts/apple-gpu-k8s-driver \
+helm upgrade --install apple-gpu oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver \
   --namespace apple-gpu-system \
   --set hostd.endpoint=http://%s:%s \
   --set hostd.existingSecretName=apple-gpu-hostd-token

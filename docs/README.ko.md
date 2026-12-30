@@ -65,7 +65,56 @@ Apple M4 Pro(통합 메모리 24GB)에서 격리된 `k3d`(`rancher/k3s:v1.36.4-k
 
 ## 설치 방법
 
-### 1. `apple-gpu-hostd` 빌드 및 Metal 감지 확인
+### 방법 A: GitHub Release 및 GHCR OCI 차트 설치 (권장)
+
+#### 1. `apple-gpu-hostd` 다운로드 및 체크섬 검증
+
+```bash
+VERSION=0.1.0
+BASE_URL="https://github.com/jjang-go/apple-gpu-k8s-driver/releases/download/v${VERSION}"
+curl -fsSLO "${BASE_URL}/apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz"
+curl -fsSLO "${BASE_URL}/checksums.txt"
+shasum -a 256 -c checksums.txt
+tar -xzf "apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz"
+./apple-gpu-hostd --print-device
+```
+
+#### 2. `apple-gpu-hostd` 실행 또는 `LaunchAgent` 설치
+
+```bash
+export APPLE_GPU_ADMIN_TOKEN="$(openssl rand -hex 24)"
+./apple-gpu-hostd install --dry-run   # plist 및 Helm 명령 미리 보기
+./apple-gpu-hostd install
+./apple-gpu-hostd status
+```
+
+> 기본값으로 `apple-gpu-hostd install`은 `~/.config/apple-gpu-hostd/admin.token`(`0600`)을 생성하고 plist에는 `--admin-token-file` 경로만 기록합니다. Metal이 활성화된 별도 `ggml-rpc-server` 바이너리를 쓰려면 `--rpc-server-bin <경로>`를 전달하세요.
+
+#### 3. 토큰 Secret 생성 및 Helm OCI 차트 설치
+
+```bash
+kubectl create namespace apple-gpu-system
+kubectl create secret generic apple-gpu-hostd-token \
+  --namespace apple-gpu-system \
+  --from-file=token="$HOME/.config/apple-gpu-hostd/admin.token"
+
+helm upgrade --install apple-gpu \
+  oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver \
+  --version 0.1.0 \
+  --namespace apple-gpu-system \
+  --set hostd.endpoint=http://host.orb.internal:9443 \
+  --set hostd.existingSecretName=apple-gpu-hostd-token
+```
+
+차트는 `ghcr.io/jjang-go/apple-gpu-dra-driver:0.1.0` 이미지를 자동으로 가져옵니다(`image.tag` 기본값은 `Chart.yaml`의 `appVersion`). GPU `ResourceSlice` 게시 여부를 확인하세요.
+
+```bash
+kubectl get resourceslices
+```
+
+### 방법 B: 소스 빌드 / 로컬 개발 설치
+
+#### 1. `apple-gpu-hostd` 빌드 및 Metal 감지 확인
 
 ```bash
 go build -o bin/apple-gpu-hostd ./cmd/apple-gpu-hostd
@@ -90,7 +139,7 @@ go build -o bin/apple-gpu-hostd ./cmd/apple-gpu-hostd
 }
 ```
 
-### 2. Metal 활성화 `ggml-rpc-server` 단일 바이너리 빌드 (실제 LLM 추론용)
+#### 2. Metal 활성화 `ggml-rpc-server` 단일 바이너리 빌드 (실제 LLM 추론용)
 
 ```bash
 ./scripts/build-rpc-server.sh
@@ -98,7 +147,7 @@ go build -o bin/apple-gpu-hostd ./cmd/apple-gpu-hostd
 
 Apple Silicon Metal이 내장된 정적 바이너리가 `bin/rpc-server`에 생성됩니다.
 
-### 3. 루프백 전용 `apple-gpu-hostd` 실행 (또는 `LaunchAgent` 설치)
+#### 3. 루프백 전용 `apple-gpu-hostd` 실행 (또는 `LaunchAgent` 설치)
 
 포그라운드 실행:
 
@@ -123,11 +172,12 @@ macOS `LaunchAgent` 상시 서비스로 설치(`~/.config/apple-gpu-hostd/admin.
 
 > OrbStack에서는 `host.orb.internal`이 macOS `127.0.0.1`에 바로 닿으므로 `0.0.0.0`으로 열 필요가 없습니다.
 
-### 4. `apple-gpu-dra-driver` 이미지 빌드
+#### 4. `apple-gpu-dra-driver` 이미지 빌드
 
 ```bash
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
-docker build -f deploy/docker/Dockerfile.dra-driver -t apple-gpu-dra-driver:dev .
+mkdir -p bin/linux/arm64
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/linux/arm64/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
+docker build --platform linux/arm64 -f deploy/docker/Dockerfile.dra-driver -t apple-gpu-dra-driver:dev .
 ```
 
 `k3d` 클러스터를 쓰는 경우 이미지를 임포트합니다.
@@ -136,7 +186,7 @@ docker build -f deploy/docker/Dockerfile.dra-driver -t apple-gpu-dra-driver:dev 
 k3d image import apple-gpu-dra-driver:dev -c <클러스터-이름>
 ```
 
-### 5. 토큰 Secret 생성 및 Helm 차트 설치
+#### 5. 토큰 Secret 생성 및 로컬 Helm 차트 설치
 
 ```bash
 kubectl create namespace apple-gpu-system
@@ -146,6 +196,8 @@ kubectl create secret generic apple-gpu-hostd-token \
 
 helm upgrade --install apple-gpu ./charts/apple-gpu-k8s-driver \
   --namespace apple-gpu-system \
+  --set image.repository=apple-gpu-dra-driver \
+  --set image.tag=dev \
   --set hostd.endpoint=http://host.orb.internal:9443 \
   --set hostd.existingSecretName=apple-gpu-hostd-token
 ```
@@ -230,6 +282,17 @@ helm lint charts/apple-gpu-k8s-driver
   - `metal-service` 프록시 요청은 만료되지 않은 유효한 Claim 전용 토큰(`Authorization: Bearer` 또는 `X-API-Key`)이 필수이며, 업스트림 전달 전 인증 헤더를 제거하고 Pod/리스 삭제 시 즉시 폐기합니다.
   - `ggml-rpc` 프로토콜은 업스트림 특성상 패킷 단위 토큰 인증이 없어 로컬 루프백 신뢰 경계를 전제로 합니다.
   - CLI 플래그나 `--set hostd.adminToken` 대신 `APPLE_GPU_ADMIN_TOKEN` / `APPLE_GPU_ADMIN_TOKEN_FILE` 및 `hostd.existingSecretName` 사용을 권장합니다.
+
+## 릴리스 절차
+
+1. [charts/apple-gpu-k8s-driver/Chart.yaml](../charts/apple-gpu-k8s-driver/Chart.yaml)의 `version`과 `appVersion`을 목표 SemVer(예: `0.1.0`)로 갱신합니다.
+2. 일치하는 Git 태그를 푸시합니다(예: `git tag v0.1.0 && git push origin v0.1.0`).
+3. [.github/workflows/release.yml](../.github/workflows/release.yml)이 태그와 차트를 검증한 뒤 아래 산출물을 일괄 배포합니다.
+   - 멀티아키텍처 DRA 이미지: `ghcr.io/jjang-go/apple-gpu-dra-driver:<version>` (`linux/arm64`, `linux/amd64`)
+   - Helm OCI 차트: `oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver:<version>`
+   - GitHub Release macOS 바이너리: `apple-gpu-hostd_<version>_darwin_arm64.tar.gz` 및 `checksums.txt`
+
+> 최초 푸시된 GHCR 패키지는 기본적으로 **Private**입니다. 로그인 없이 `helm install`과 이미지 풀을 허용하려면 첫 릴리스 푸시 후 GitHub Packages 설정에서 공개 여부(Public)를 1회 전환하세요.
 
 ## 추가 문서
 
