@@ -221,3 +221,35 @@ jobs:
                 --notes "$NOTES"
             fi
           fi
+
+      - name: Homebrew tap Formula 자동 갱신 (HOMEBREW_TAP_TOKEN 설정 시)
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          OWNER: ${{ needs.validate.outputs.owner }}
+        run: |
+          set +x
+          set -euo pipefail
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN 시크릿이 설정되지 않아 homebrew-tap 갱신을 건너뜁니다."
+            exit 0
+          fi
+
+          SHA256="$(awk '{ print $1; exit }' dist/checksums.txt)"
+          TMP_TAP="$(mktemp -d)"
+          trap 'rm -rf "$TMP_TAP"' EXIT
+
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${OWNER}/homebrew-tap.git" "$TMP_TAP"
+          mkdir -p "${TMP_TAP}/Formula"
+          ./scripts/render-homebrew-formula.sh "$VERSION" "$SHA256" "$OWNER" > "${TMP_TAP}/Formula/apple-gpu-hostd.rb"
+
+          cd "$TMP_TAP"
+          git config user.name "${OWNER}"
+          git config user.email "123622344+${OWNER}@users.noreply.github.com"
+          if git diff --quiet Formula/apple-gpu-hostd.rb; then
+            echo "Formula 변경 사항이 없습니다."
+            exit 0
+          fi
+          git add Formula/apple-gpu-hostd.rb
+          git commit -m "apple-gpu-hostd ${VERSION}"
+          git push origin main

@@ -20,11 +20,15 @@ import (
 	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/launchd"
 	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/lease"
 	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/metal"
+	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/setup"
 )
 
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "setup":
+			runSetup(os.Args[2:])
+			return
 		case "install":
 			runInstall(os.Args[2:])
 			return
@@ -160,6 +164,47 @@ func main() {
 			fmt.Fprintf(os.Stderr, "리스 정리 오류: %v\n", err)
 		}
 	}
+}
+
+func runSetup(args []string) {
+	exe, err := os.Executable()
+	if err != nil {
+		log.Fatalf("실행 파일 경로 확인 실패: %v", err)
+	}
+	opts, err := setup.DefaultOptions(exe)
+	if err != nil {
+		log.Fatalf("기본 setup 설정 실패: %v", err)
+	}
+
+	fs := flag.NewFlagSet("setup", flag.ExitOnError)
+	fs.StringVar(&opts.Launchd.ListenAddr, "listen", opts.Launchd.ListenAddr, "HTTP API 바인딩 주소")
+	fs.StringVar(&opts.Launchd.RPCBindHost, "rpc-bind-host", opts.Launchd.RPCBindHost, "ggml-rpc 바인딩 호스트")
+	fs.StringVar(&opts.Launchd.AdvertiseHost, "advertise-host", opts.Launchd.AdvertiseHost, "클라이언트에 광고할 호스트 주소")
+	fs.StringVar(&opts.Launchd.RPCServerBin, "rpc-server-bin", opts.Launchd.RPCServerBin, "ggml-rpc 바이너리 경로")
+	fs.StringVar(&opts.Launchd.MetalServiceUpstream, "metal-service-upstream", opts.Launchd.MetalServiceUpstream, "metal-service 업스트림 URL")
+	fs.StringVar(&opts.Launchd.TokenFile, "admin-token-file", opts.Launchd.TokenFile, "관리 토큰 파일 경로")
+	fs.StringVar(&opts.Launchd.PlistPath, "plist-path", opts.Launchd.PlistPath, "LaunchAgent plist 경로")
+	fs.StringVar(&opts.Launchd.LogPath, "log-path", opts.Launchd.LogPath, "로그 파일 경로")
+	fs.StringVar(&opts.Kubeconfig, "kubeconfig", "", "kubectl/helm kubeconfig 경로")
+	fs.StringVar(&opts.Context, "context", "", "kubectl/helm 컨텍스트 이름")
+	fs.StringVar(&opts.Namespace, "namespace", opts.Namespace, "DRA 드라이버 설치 네임스페이스")
+	fs.StringVar(&opts.ReleaseName, "release-name", opts.ReleaseName, "Helm 릴리스 이름")
+	fs.StringVar(&opts.SecretName, "secret-name", opts.SecretName, "hostd 토큰 Secret 이름")
+	fs.StringVar(&opts.Chart, "chart", opts.Chart, "Helm 차트 경로 또는 OCI 주소")
+	fs.StringVar(&opts.ChartVersion, "chart-version", "", "Helm 차트 버전")
+	fs.StringVar(&opts.ImageRepository, "image-repository", "", "DRA 이미지 저장소 오버라이드")
+	fs.StringVar(&opts.ImageTag, "image-tag", "", "DRA 이미지 태그 오버라이드")
+	fs.BoolVar(&opts.SkipLaunchd, "skip-launchd", false, "LaunchAgent 설치 건너뛰기")
+	fs.BoolVar(&opts.SkipK8s, "skip-k8s", false, "Kubernetes/Helm 설치 건너뛰기")
+	fs.BoolVar(&opts.Wait, "wait", opts.Wait, "Helm 설치 완료까지 대기")
+	fs.BoolVar(&opts.DryRun, "dry-run", false, "실제 파일·클러스터 변경 없이 출력만 수행")
+	_ = fs.Parse(args)
+
+	out, err := setup.Run(context.Background(), opts, nil)
+	if err != nil {
+		log.Fatalf("원커맨드 설치 실패: %v", err)
+	}
+	fmt.Print(out)
 }
 
 func runInstall(args []string) {
