@@ -1,0 +1,217 @@
+[English](../README.md) | **한국어**
+
+# apple-gpu-k8s-driver
+
+macOS에서 **별도 가상머신을 추가로 띄우지 않고** 기존 로컬 Kubernetes/K3s 클러스터에서 Apple Silicon Metal GPU를 사용하기 위한 프로젝트입니다. NVIDIA의 Kubernetes DRA 드라이버와 유사한 DRA(`resource.k8s.io/v1`) + CDI 사용자 경험을 제공합니다.
+
+## 목적과 주요 기능
+
+macOS의 로컬 Kubernetes 환경(OrbStack, k3d, Docker Desktop, `apple/container machine`)은 모두 Linux VM 안에서 실행됩니다. Apple `Virtualization.framework`가 Linux 게스트에 Metal GPU 패스스루를 제공하지 않아, Pod 안에서 실행하는 AI/LLM 워크로드는 기본적으로 CPU로만 동작합니다.
+
+`apple-gpu-k8s-driver`는 경량 Go 컴포넌트 2개로 이 문제를 해결합니다.
+
+- **별도 VM 불필요**: 기존 로컬 K8s/K3s 클러스터를 그대로 사용합니다.
+- **NVIDIA와 유사한 DRA + CDI UX**: Pod에서 `ResourceClaim`(`deviceClassName: gpu.apple.com`)으로 GPU 메모리를 요청하면 containerd가 접속 엔드포인트와 메타데이터를 자동 주입합니다.
+- **통합 메모리 예산 관리 및 자동 회수**: `recommendedMaxWorkingSetSize`를 기준으로 예산을 관리하고, 한도 초과 Pod는 `Pending`으로 대기시키며, 멱등 리스·기동 시 고아 리스 정리·Pod 삭제 시 호스트 워커 자동 종료를 수행합니다.
+- **기본 루프백 전용 보안**: `apple-gpu-hostd`는 명시적 옵트인과 관리 토큰 없이 비-루프백 바인딩을 거부하고, `Host` 헤더 검증(DNS 리바인딩 방어)과 워커 최소 환경변수 격리를 적용합니다.
+
+### 아키텍처
+
+```text
+[macOS 호스트 — 127.0.0.1 전용]
+  apple-gpu-hostd (Go + Metal.framework cgo)
+   ├─ Metal 디바이스 탐색 (칩셋, 통합 메모리, recommendedMaxWorkingSetSize)
+   ├─ Claim 리스 & 통합 메모리 예산 관리 (멱등성, TTL 만료 회수)
+   └─ ggml-rpc 워커 수명주기 관리 (Metal 활성화 ggml-rpc-server)
+          ▲
+          │ HTTP/JSON (Bearer 토큰 + Host 허용 목록) / 로컬 루프백 TCP
+          ▼
+[기존 K8s / K3s 클러스터 (1.34+, DRA & CDI 활성화)]
+  apple-gpu-dra-driver (DaemonSet, resource.k8s.io/v1)
+   ├─ ResourceSlice 게시 (driver: gpu.apple.com, AllowMultipleAllocations)
+   ├─ NodePrepareResources  → 호스트 리스 생성 + 임시 CDI 스펙 작성
+   └─ NodeUnprepareResources → CDI 스펙 삭제 + 호스트 리스 해제
+          │
+          ▼ (CDI가 GGML_RPC_SERVERS, APPLE_GPU_* 환경변수 자동 주입)
+  [사용자 Pod] — llama.cpp llama-server --rpc "$GGML_RPC_SERVERS"
+```
+
+### Apple M4 Pro 실측 벤치마크
+
+Apple M4 Pro(통합 메모리 24GB)에서 격리된 `k3d`(`rancher/k3s:v1.36.4-k3s1`) 클러스터로 `Qwen2.5-1.5B-Instruct` Q4_K_M(1.0GB) 모델에 동일한 6개 프롬프트를 호출한 결과입니다.
+
+| 지표 | CPU 전용 Pod (`-ngl 0`) | Metal GPU DRA Pod (`ggml-rpc`) | 차이 |
+| --- | :---: | :---: | :---: |
+| 평균 생성 속도 | 4.83 tok/s | **111.99 tok/s** | **23.2배 빠름** |
+| 피크 `IOAccelerator` `Device Utilization %` | 21% (비영 샘플 5.4%) | **84%** (비영 샘플 80.0%) | 실제 Metal GPU 부하 확인 |
+| `IOAccelerator` `In use system memory` 증가 | +3 MiB | **+1,111 MiB** (피크 1,895 MiB) | 모델 GPU 오프로딩 확인 |
+
+추가로 `Qwen2.5-3B-Instruct` Q4_K_M(2.0GB) 병렬 2슬롯 22초 연속 부하 테스트에서 **GPU 사용률 85~92%**(평균 76.5%, 피크 92%, 피크 메모리 3,111 MiB)가 유지되고 Pod 삭제 시 리스·프로세스가 모두 회수되는 것을 확인했습니다.
+
+## 사전 요구사항
+
+- **Apple Silicon Mac** (M1~M4+)
+- **Xcode Command Line Tools** (`Metal.framework`, `clang` 포함)
+- **Go** 1.26+ (`go1.27.5 darwin/arm64`에서 검증)
+- **Docker / OrbStack** 및 **k3d** (로컬 클러스터 테스트용)
+- **Kubernetes** 1.34+ (`resource.k8s.io/v1` DRA 및 containerd CDI `enable_cdi = true` 활성화)
+- **kubectl**, **Helm** 3+/4+
+- **cmake** (`llama.cpp` `ggml-rpc-server` 직접 빌드 시 필요)
+
+## 설치 방법
+
+### 1. `apple-gpu-hostd` 빌드 및 Metal 감지 확인
+
+```bash
+go build -o bin/apple-gpu-hostd ./cmd/apple-gpu-hostd
+./bin/apple-gpu-hostd --print-device
+```
+
+출력 예시:
+
+```json
+{
+  "name": "Apple M4 Pro",
+  "registryID": 4294968312,
+  "hasUnifiedMemory": true,
+  "recommendedMaxWorkingSetMiB": 18186,
+  "currentAllocatedMiB": 0,
+  "allocatedLeaseMiB": 0,
+  "availableLeaseMiB": 18186,
+  "activeLeases": 0,
+  "supportedModes": [
+    "ggml-rpc"
+  ]
+}
+```
+
+### 2. Metal 활성화 `ggml-rpc-server` 단일 바이너리 빌드 (실제 LLM 추론용)
+
+```bash
+./scripts/build-rpc-server.sh
+```
+
+Apple Silicon Metal이 내장된 정적 바이너리가 `bin/rpc-server`에 생성됩니다.
+
+### 3. 루프백 전용 `apple-gpu-hostd` 실행
+
+```bash
+export APPLE_GPU_ADMIN_TOKEN="$(openssl rand -hex 24)"
+./bin/apple-gpu-hostd \
+  --listen 127.0.0.1:9443 \
+  --rpc-bind-host 127.0.0.1 \
+  --advertise-host host.orb.internal \
+  --rpc-server-bin ./bin/rpc-server
+```
+
+> OrbStack에서는 `host.orb.internal`이 macOS `127.0.0.1`에 바로 닿으므로 `0.0.0.0`으로 열 필요가 없습니다.
+
+### 4. `apple-gpu-dra-driver` 이미지 빌드
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
+docker build -f deploy/docker/Dockerfile.dra-driver -t apple-gpu-dra-driver:dev .
+```
+
+`k3d` 클러스터를 쓰는 경우 이미지를 임포트합니다.
+
+```bash
+k3d image import apple-gpu-dra-driver:dev -c <클러스터-이름>
+```
+
+### 5. 토큰 Secret 생성 및 Helm 차트 설치
+
+```bash
+kubectl create namespace apple-gpu-system
+kubectl create secret generic apple-gpu-hostd-token \
+  --namespace apple-gpu-system \
+  --from-literal=token="$APPLE_GPU_ADMIN_TOKEN"
+
+helm upgrade --install apple-gpu ./charts/apple-gpu-k8s-driver \
+  --namespace apple-gpu-system \
+  --set hostd.endpoint=http://host.orb.internal:9443 \
+  --set hostd.existingSecretName=apple-gpu-hostd-token
+```
+
+GPU `ResourceSlice` 게시 확인:
+
+```bash
+kubectl get resourceslices
+```
+
+## 사용 예시
+
+### GPU `ResourceClaim`을 연결한 Pod 배포
+
+CDI가 주입하는 `GGML_RPC_SERVERS`는 Pod 스펙 환경변수가 아닌 컨테이너 런타임 주입 변수이므로 `sh -c` 안에서 `$GGML_RPC_SERVERS`로 확장해야 합니다.
+
+```yaml
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: apple-gpu-llama
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: gpu.apple.com
+            capacity:
+              requests:
+                memory: 4Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: llama-rpc-demo
+spec:
+  restartPolicy: Never
+  resourceClaims:
+    - name: gpu
+      resourceClaimTemplateName: apple-gpu-llama
+  containers:
+    - name: app
+      image: <rpc-활성화-llama-server-이미지>
+      command: ["sh", "-c"]
+      args:
+        - exec llama-server -m /models/model.gguf --rpc "$GGML_RPC_SERVERS" -ngl 99 --host 0.0.0.0 --port 8080
+      resources:
+        claims:
+          - name: gpu
+```
+
+기본 예제 매니페스트는 [deploy/examples/pod-llama-rpc.yaml](../deploy/examples/pod-llama-rpc.yaml)에 있습니다.
+
+### 단위 테스트 및 격리된 k3d E2E 검증
+
+```bash
+go vet ./...
+go test -race ./...
+helm lint charts/apple-gpu-k8s-driver
+./scripts/e2e-k3d.sh
+```
+
+`scripts/e2e-k3d.sh`는 `/tmp/apple-gpu-dev.kubeconfig`와 임시 `k3d-apple-gpu-dev` 클러스터만 사용하므로 기존 `~/.kube/config`나 클러스터를 건드리지 않으며, `ResourceSlice` 게시·CDI 주입·호스트 통신·예산 초과 `Pending`·Pod 삭제 후 대기 Pod 자동 실행 및 리스 0건 회수까지 검증한 뒤 모두 자동 정리합니다.
+
+## 자주 발생하는 문제와 해결 방법
+
+- **OrbStack에서 `host.k3d.internal`이 `connection refused`로 실패**: OrbStack에서는 `host.k3d.internal`이 Linux VM 브리지 게이트웨이로 연결됩니다. macOS 호스트에 연결되는 `host.orb.internal`을 사용하세요(`DefaultEndpointCandidates`가 `host.orb.internal`을 우선 탐색합니다).
+- **Pod 안에 CDI 환경변수가 주입되지 않음**: containerd v3 설정 드롭인 [deploy/k3d/10-cdi.toml](../deploy/k3d/10-cdi.toml)이 `/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/10-cdi.toml`에 마운트되고 `enable_cdi = true`인지 확인하세요.
+- **공식 `ghcr.io/ggml-org/llama.cpp:server`가 `--rpc`를 무시함**: 업스트림 최소 `:server` 이미지는 `GGML_RPC=ON`이 꺼져 있을 수 있습니다. 동일한 `llama.cpp` 커밋에서 `-DGGML_RPC=ON`으로 `llama-server`와 `ggml-rpc-server`를 함께 빌드해야 합니다.
+- **Linux Pod 안의 Ollama에서 `ggml-rpc`를 쓸 수 있나요?**: 아니요. 공식 Ollama는 외부 `--rpc` 서버 지정 옵션을 제공하지 않아 Linux Pod에서는 CPU로만 동작합니다. 호스트 네이티브 Ollama/MLX를 Metal로 연결하는 `metal-service` 프록시 모드는 Phase 4 범위입니다.
+- **보안 참고**:
+  - `apple-gpu-hostd`는 기본적으로 루프백(`127.0.0.1`)만 허용하며, 비-루프백 바인딩은 `--allow-non-loopback`과 `APPLE_GPU_ADMIN_TOKEN`을 함께 지정해야 합니다.
+  - `ggml-rpc` 프로토콜은 업스트림 특성상 패킷 단위 토큰 인증이 없어 로컬 루프백 신뢰 경계를 전제로 합니다. `APPLE_GPU_TOKEN`은 Phase 4 `metal-service` 인증 프록시용 예약 필드입니다.
+  - CLI 플래그나 `--set hostd.adminToken` 대신 `APPLE_GPU_ADMIN_TOKEN` 환경변수와 `hostd.existingSecretName` 사용을 권장합니다.
+
+## 추가 문서
+
+- [ARCHITECTURE.md](../ARCHITECTURE.md) — 모듈 코드맵, 불변조건, 계층 경계
+- [docs/specs/mvp.md](specs/mvp.md) — Phase 1 `apple-gpu-hostd` 기능 명세
+- [docs/specs/dra-driver.md](specs/dra-driver.md) — Phase 2·3 DRA 드라이버 및 k3d E2E 기능 명세
+- [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) — 서드파티 고지
+
+## 라이선스
+
+프로젝트 라이선스는 아직 확정되지 않았습니다(TBD). 서드파티 고지는 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)를 참고하세요.
