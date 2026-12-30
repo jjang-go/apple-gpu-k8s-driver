@@ -74,3 +74,42 @@ func TestCDIWriterWriteAndDelete(t *testing.T) {
 		t.Fatalf("삭제 후 CDI 파일이 남아 있습니다: %v", entries)
 	}
 }
+
+func TestCDIWriterMetalServiceEnv(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "cdi")
+	writer, err := NewCDIWriter(dir, DefaultDriverName)
+	if err != nil {
+		t.Fatalf("NewCDIWriter 실패: %v", err)
+	}
+
+	lease := api.Lease{
+		LeaseID:   "lease-ms",
+		ClaimUID:  "claim-ms",
+		Mode:      api.ModeMetalService,
+		MemoryMiB: 2048,
+		Endpoint:  "http://host.orb.internal:9443/v1/proxy/lease-ms",
+		Token:     "tok-ms",
+	}
+	deviceID, err := writer.WriteClaimSpec("claim-ms", lease)
+	if err != nil {
+		t.Fatalf("WriteClaimSpec 실패: %v", err)
+	}
+
+	cache, err := cdiapi.NewCache(cdiapi.WithSpecDirs(dir))
+	if err != nil {
+		t.Fatalf("캐시 재조회 실패: %v", err)
+	}
+	dev := cache.GetDevice(deviceID)
+	if dev == nil {
+		t.Fatalf("기록된 CDI 장치를 찾을 수 없습니다: %s", deviceID)
+	}
+	for _, expected := range []string{
+		"OPENAI_BASE_URL=http://host.orb.internal:9443/v1/proxy/lease-ms/v1",
+		"OPENAI_API_KEY=tok-ms",
+		"OLLAMA_HOST=http://host.orb.internal:9443/v1/proxy/lease-ms",
+	} {
+		if !slices.Contains(dev.ContainerEdits.Env, expected) {
+			t.Fatalf("metal-service CDI 환경변수 누락: %q not in %v", expected, dev.ContainerEdits.Env)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package dra
 
 import (
 	"fmt"
+	"slices"
 
 	resourceapi "k8s.io/api/resource/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -55,6 +56,7 @@ func BuildDriverResources(nodeName string, dev api.DeviceInfo) resourceslice.Dri
 			"unifiedMemory": {BoolValue: ptr.To(dev.HasUnifiedMemory)},
 			"registryID":    {IntValue: ptr.To(int64(dev.RegistryID))},
 			"mode":          {StringValue: ptr.To(string(api.ModeGGMLRPC))},
+			"metalService":  {BoolValue: ptr.To(slices.Contains(dev.SupportedModes, api.ModeMetalService))},
 		},
 		Capacity: map[resourceapi.QualifiedName]resourceapi.DeviceCapacity{
 			"memory": {
