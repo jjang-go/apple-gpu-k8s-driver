@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/api"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/api"
 )
 
 const defaultMetalServiceUpstream = "http://127.0.0.1:11434"

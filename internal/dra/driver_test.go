@@ -15,7 +15,7 @@ import (
 	"k8s.io/dynamic-resource-allocation/kubeletplugin"
 	"k8s.io/utils/ptr"
 
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/api"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/api"
 )
 
 type fakeHostClient struct {

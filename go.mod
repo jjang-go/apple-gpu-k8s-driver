@@ -1,4 +1,4 @@
-module github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver
+module github.com/jjang-go/apple-gpu-k8s-driver
 
 go 1.26.0
 

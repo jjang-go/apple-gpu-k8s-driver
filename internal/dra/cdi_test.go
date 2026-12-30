@@ -8,7 +8,7 @@ import (
 
 	cdiapi "tags.cncf.io/container-device-interface/pkg/cdi"
 
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/api"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/api"
 )
 
 func TestCDIWriterWriteAndDelete(t *testing.T) {

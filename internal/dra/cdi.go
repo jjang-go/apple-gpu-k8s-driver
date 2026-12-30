@@ -9,7 +9,7 @@ import (
 	cdiparser "tags.cncf.io/container-device-interface/pkg/parser"
 	cdispec "tags.cncf.io/container-device-interface/specs-go"
 
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/api"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/api"
 )
 
 const (

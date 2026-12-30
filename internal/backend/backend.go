@@ -3,7 +3,7 @@ package backend
 import (
 	"context"
 
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/api"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/api"
 )
 
 // StartSpec은 백엔드 워커 기동에 필요한 리스 정보다.

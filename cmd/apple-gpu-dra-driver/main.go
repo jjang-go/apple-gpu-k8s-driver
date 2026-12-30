@@ -17,8 +17,8 @@ import (
 	"k8s.io/dynamic-resource-allocation/kubeletplugin"
 	"k8s.io/klog/v2"
 
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/api"
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/dra"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/api"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/dra"
 )
 
 func envOrDefault(key, fallback string) string {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/launchd"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/launchd"
 )
 
 type recordedCall struct {

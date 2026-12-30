@@ -10,7 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/metal"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/metal"
 )
 
 // E2E 검증용 경량 백엔드: 실제 macOS Metal 디바이스 정보를 TCP 연결마다 JSON 한 줄로 응답한다.

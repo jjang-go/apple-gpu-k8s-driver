@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/api"
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/backend"
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/metal"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/api"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/backend"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/metal"
 )
 
 type fakeBackend struct {
