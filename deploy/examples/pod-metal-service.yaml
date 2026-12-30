@@ -1,0 +1,46 @@
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: apple-gpu-metal-service
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: gpu.apple.com
+            selectors:
+              - cel:
+                  expression: "device.attributes['gpu.apple.com'].metalService == true"
+            capacity:
+              requests:
+                memory: 4Gi
+      config:
+        - requests: ["gpu"]
+          opaque:
+            driver: gpu.apple.com
+            parameters:
+              mode: metal-service
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: metal-service-demo
+spec:
+  restartPolicy: Never
+  resourceClaims:
+    - name: gpu
+      resourceClaimTemplateName: apple-gpu-metal-service
+  containers:
+    - name: app
+      image: curlimages/curl:8.11.1
+      command: ["sh", "-c"]
+      args:
+        - |
+          curl -sf "${OPENAI_BASE_URL}/chat/completions" \
+            -H "Authorization: Bearer ${OPENAI_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{"model":"qwen2.5:3b","messages":[{"role":"user","content":"Say hello in Korean."}]}'
+      resources:
+        claims:
+          - name: gpu
