@@ -12,12 +12,13 @@ Releases are automated by [.github/workflows/release.yml](../.github/workflows/r
    git tag -a v0.2.0 -m "Release v0.2.0"
    git push origin v0.2.0
    ```
-3. The workflow runs 5 jobs:
+3. The workflow runs 6 jobs (Docker image builds and the macOS build run in parallel after `validate`):
    - `validate`: checks tag/Chart.yaml version parity, `go vet ./...`, `go test -race ./...`, and `helm lint`.
    - `publish-dra-image`: cross-compiles and pushes `ghcr.io/jjang-go/apple-gpu-dra-driver:<version>` (`linux/arm64`, `linux/amd64`).
    - `publish-llama-server-rpc`: builds and pushes `ghcr.io/jjang-go/llama-server-rpc:<LLAMA_CPP_REF>` (`linux/arm64`, `-DGGML_RPC=ON`) on `ubuntu-24.04-arm`.
+   - `build-hostd`: builds `apple-gpu-hostd` and Metal `rpc-server` (`darwin/arm64`, `Metal.framework` linked) on `macos-15` and uploads the tarball/checksums artifact.
    - `publish-helm-chart`: packages and pushes `oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver:<version>`.
-   - `publish-hostd-release`: builds `apple-gpu-hostd` and Metal `rpc-server` (`darwin/arm64`, `Metal.framework` linked), uploads `apple-gpu-hostd_<version>_darwin_arm64.tar.gz` and `checksums.txt` to GitHub Release, and optionally updates `jjang-go/homebrew-tap`.
+   - `publish-release`: downloads the macOS artifact on `ubuntu-latest`, publishes the GitHub Release, and optionally updates `jjang-go/homebrew-tap`.
 
 ## GHCR Visibility (First Release Only)
 

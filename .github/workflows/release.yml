@@ -20,13 +20,14 @@ jobs:
       owner: ${{ steps.meta.outputs.owner }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: true
 
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
 
       - name: 태그 버전 및 Chart.yaml 정합성 검증
         id: meta
@@ -80,11 +81,12 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: true
 
       - name: DRA 드라이버 정적 크로스 컴파일
         run: |
@@ -131,7 +133,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v3
 
@@ -165,6 +167,44 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+  build-hostd:
+    needs: validate
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: macOS apple-gpu-hostd 및 rpc-server 빌드·링크 검증
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          LLAMA_CPP_REF: ${{ env.LLAMA_CPP_REF }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/apple-gpu-hostd ./cmd/apple-gpu-hostd
+          OUT_BIN=dist/rpc-server LLAMA_CPP_REF="$LLAMA_CPP_REF" ./scripts/build-rpc-server.sh
+          file dist/apple-gpu-hostd | grep -q "arm64"
+          otool -L dist/apple-gpu-hostd | grep -q "Metal.framework"
+          file dist/rpc-server | grep -q "arm64"
+          otool -L dist/rpc-server | grep -q "Metal.framework"
+          tar -czf "dist/apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz" -C dist apple-gpu-hostd rpc-server
+          (cd dist && shasum -a 256 "apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz" > checksums.txt)
+
+      - name: macOS 릴리스 아티팩트 업로드
+        uses: actions/upload-artifact@v7
+        with:
+          name: hostd-darwin-arm64
+          path: |
+            dist/apple-gpu-hostd_*.tar.gz
+            dist/checksums.txt
+          if-no-files-found: error
+
   publish-helm-chart:
     needs:
       - validate
@@ -174,9 +214,9 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
 
       - name: Helm 차트 린트
         run: helm lint charts/apple-gpu-k8s-driver
@@ -194,37 +234,24 @@ jobs:
           helm package charts/apple-gpu-k8s-driver --destination dist
           helm push "dist/apple-gpu-k8s-driver-${VERSION}.tgz" "oci://ghcr.io/${OWNER}/charts"
 
-  publish-hostd-release:
+  publish-release:
     needs:
       - validate
       - publish-dra-image
       - publish-llama-server-rpc
       - publish-helm-chart
-    runs-on: macos-15
+      - build-hostd
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - name: macOS 릴리스 아티팩트 다운로드
+        uses: actions/download-artifact@v8
         with:
-          go-version-file: go.mod
-
-      - name: macOS apple-gpu-hostd 및 rpc-server 빌드·링크 검증
-        env:
-          VERSION: ${{ needs.validate.outputs.version }}
-          LLAMA_CPP_REF: ${{ env.LLAMA_CPP_REF }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/apple-gpu-hostd ./cmd/apple-gpu-hostd
-          OUT_BIN=dist/rpc-server LLAMA_CPP_REF="$LLAMA_CPP_REF" ./scripts/build-rpc-server.sh
-          file dist/apple-gpu-hostd | grep -q "arm64"
-          otool -L dist/apple-gpu-hostd | grep -q "Metal.framework"
-          file dist/rpc-server | grep -q "arm64"
-          otool -L dist/rpc-server | grep -q "Metal.framework"
-          tar -czf "dist/apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz" -C dist apple-gpu-hostd rpc-server
-          (cd dist && shasum -a 256 "apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz" > checksums.txt)
+          name: hostd-darwin-arm64
+          path: dist
 
       - name: GitHub Release 발행 및 아티팩트 첨부
         env:
