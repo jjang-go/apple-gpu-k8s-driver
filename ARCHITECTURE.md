@@ -10,7 +10,7 @@
 
 ### `cmd/apple-gpu-hostd`
 
-macOS 호스트 데몬 진입점. `install`/`status`/`uninstall` `LaunchAgent` 서브커맨드, 플래그·토큰 파일 파싱, `--print-device` 출력, 주기적 만료 리스 회수 루프, HTTP 서버와 시그널 기반 정상 종료를 조합한다.
+macOS 호스트 데몬 진입점. `setup`/`install`/`status`/`uninstall` 서브커맨드, 플래그·토큰 파일 파싱, `--print-device` 출력, 주기적 만료 리스 회수 루프, HTTP 서버와 시그널 기반 정상 종료를 조합한다.
 
 ### `cmd/apple-gpu-dra-driver`
 
@@ -39,6 +39,10 @@ Claim 단위 통합 메모리 예산 예약·해제·멱등성·만료 회수·C
 ### `internal/launchd`
 
 macOS `LaunchAgent` 설치·상태·제거 헬퍼. `0600` 토큰 파일 생성·재사용과 비밀값 미포함 plist XML 렌더링(`--admin-token-file` 참조)을 담당한다. 핵심 이름: `Label`, `Config`, `Runner`, `EnsureTokenFile`, `RenderPlist`, `Install`, `Status`, `Uninstall`.
+
+### `internal/setup`
+
+원커맨드 설치(`apple-gpu-hostd setup`) 헬퍼. `LaunchAgent` 설치와 `kubectl`(Namespace·Secret `--from-file`)·`helm upgrade --install` 실행을 순차 오케스트레이션한다. 핵심 이름: `Options`, `Runner`, `DefaultOptions`, `Run`.
 
 ### `internal/dra`
 
@@ -70,11 +74,11 @@ E2E 검증용 경량 Metal 응답 백엔드(`metal-echo-rpc`), `ggml-rpc-server`
 
 - `internal/api`는 표준 라이브러리 외 어떤 내부 패키지에도 의존하지 않는다.
 - `internal/metal`은 cgo/Objective-C 코드를 `metal_darwin.go` 하나에 가두고, 비-darwin/비-cgo 빌드를 `metal_stub.go`로 분리한다.
-- `internal/lease`, `internal/backend`, `internal/launchd`는 HTTP 계층(`internal/hostd`)이나 Kubernetes API(`internal/dra`)에 의존하지 않는다.
+- `internal/lease`, `internal/backend`, `internal/launchd`, `internal/setup`은 HTTP 계층(`internal/hostd`)이나 Kubernetes API(`internal/dra`)에 의존하지 않는다.
 - `internal/dra`는 `hostd` 내부 패키지에 직접 의존하지 않고 `HostClient` 인터페이스와 `internal/api` 계약만 사용한다.
 
 ## 횡단 관심사
 
 - **인증:** `adminToken`이 설정된 경우 `/v1/healthz`와 프록시(`/v1/proxy/...`)를 제외한 모든 엔드포인트(`/metrics` 포함)에서 `Authorization: Bearer <token>`을 상수 시간 비교로 검증한다. `apple-gpu-hostd`는 기본적으로 루프백 주소와 루프백 `metal-service` 업스트림만 허용하고, 비-루프백은 `--allow-non-loopback`과 `APPLE_GPU_ADMIN_TOKEN`을 함께 요구하며, 루프백 모드에서는 허용된 `Host` 헤더만 통과시킨다. `metal-service` 프록시는 Claim 전용 토큰을 상수 시간 비교로 검증하고, `ggml-rpc` 데이터플레인은 로컬 루프백 신뢰 전제로 동작한다.
 - **토큰 생성:** `leaseID`, Claim 전용 `token`, `LaunchAgent` 관리 토큰 파일(`0600`)은 `crypto/rand`로 생성한다.
-- **외부 의존성:** `internal/api`, `internal/metal`, `internal/lease`, `internal/backend`, `internal/hostd`, `internal/launchd`는 Go 표준 라이브러리만 사용하며, Kubernetes DRA/CDI 의존성은 `internal/dra`와 `cmd/apple-gpu-dra-driver`에만 둔다.
+- **외부 의존성:** `internal/api`, `internal/metal`, `internal/lease`, `internal/backend`, `internal/hostd`, `internal/launchd`, `internal/setup`은 Go 표준 라이브러리만 사용하며, Kubernetes DRA/CDI 의존성은 `internal/dra`와 `cmd/apple-gpu-dra-driver`에만 둔다.

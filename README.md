@@ -100,7 +100,17 @@ A separate 22-second sustained 2-slot run with `Qwen2.5-3B-Instruct` Q4_K_M (2.0
 
 ## Installation
 
-### Option A: Install from GitHub Release & GHCR OCI Chart (Recommended)
+### Option A: 2-Line Homebrew Install + One-Command Setup (Recommended)
+
+```bash
+brew install jjang-go/tap/apple-gpu-hostd
+apple-gpu-hostd setup --dry-run   # preview plist, kubectl, and Helm commands
+apple-gpu-hostd setup
+```
+
+`apple-gpu-hostd setup` creates the `0600` admin token file (`~/.config/apple-gpu-hostd/admin.token`), registers the `LaunchAgent`, applies the `apple-gpu-system` namespace and Secret via `--from-file=token=...` (without embedding secrets in CLI arguments), and installs the GHCR Helm OCI chart (`oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver`). Pass `--context <ctx>` to target a specific cluster, `--rpc-server-bin <path>` for a custom Metal `ggml-rpc-server`, or `--skip-launchd` / `--skip-k8s` to run either half independently.
+
+### Option B: Manual GitHub Release & GHCR OCI Chart Install
 
 #### 1. Download `apple-gpu-hostd` and verify checksum
 
@@ -147,7 +157,7 @@ This chart pulls `ghcr.io/jjang-go/apple-gpu-dra-driver:0.1.0` automatically (`i
 kubectl get resourceslices
 ```
 
-### Option B: Build from Source / Local Development
+### Option C: Build from Source / Local Development
 
 #### 1. Build `apple-gpu-hostd` and verify Metal detection
 
@@ -362,6 +372,8 @@ helm lint charts/apple-gpu-k8s-driver
    - GitHub Release macOS binary: `apple-gpu-hostd_<version>_darwin_arm64.tar.gz` and `checksums.txt`
 
 > Newly created GHCR packages default to **Private**. After the first release push, switch package visibility to **Public** once in GitHub Packages settings to allow unauthenticated `helm install` and image pulls.
+>
+> To auto-update `jjang-go/homebrew-tap` on every release tag, add a `HOMEBREW_TAP_TOKEN` repository secret with push access to `homebrew-tap`. Otherwise, the workflow skips the Formula update step safely.
 
 ## Additional Documentation
 

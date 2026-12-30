@@ -100,7 +100,17 @@ Apple M4 Pro(통합 메모리 24GB)에서 격리된 `k3d`(`rancher/k3s:v1.36.4-k
 
 ## 설치 방법
 
-### 방법 A: GitHub Release 및 GHCR OCI 차트 설치 (권장)
+### 방법 A: Homebrew 2줄 설치 + 원커맨드 셋업 (권장)
+
+```bash
+brew install jjang-go/tap/apple-gpu-hostd
+apple-gpu-hostd setup --dry-run   # plist, kubectl, Helm 명령 미리 보기
+apple-gpu-hostd setup
+```
+
+`apple-gpu-hostd setup`은 `0600` 관리 토큰 파일(`~/.config/apple-gpu-hostd/admin.token`) 생성, `LaunchAgent` 등록, `--from-file=token=...` 기반 `apple-gpu-system` Namespace·Secret 적용(CLI 인자에 비밀값 미노출), GHCR Helm OCI 차트(`oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver`) 설치를 한 번에 처리합니다. 특정 클러스터는 `--context <ctx>`, 커스텀 `ggml-rpc-server`는 `--rpc-server-bin <경로>`, 한쪽만 실행할 때는 `--skip-launchd` / `--skip-k8s`를 지정하세요.
+
+### 방법 B: GitHub Release 및 GHCR OCI 차트 수동 설치
 
 #### 1. `apple-gpu-hostd` 다운로드 및 체크섬 검증
 
@@ -147,7 +157,7 @@ helm upgrade --install apple-gpu \
 kubectl get resourceslices
 ```
 
-### 방법 B: 소스 빌드 / 로컬 개발 설치
+### 방법 C: 소스 빌드 / 로컬 개발 설치
 
 #### 1. `apple-gpu-hostd` 빌드 및 Metal 감지 확인
 
@@ -362,6 +372,8 @@ helm lint charts/apple-gpu-k8s-driver
    - GitHub Release macOS 바이너리: `apple-gpu-hostd_<version>_darwin_arm64.tar.gz` 및 `checksums.txt`
 
 > 최초 푸시된 GHCR 패키지는 기본적으로 **Private**입니다. 로그인 없이 `helm install`과 이미지 풀을 허용하려면 첫 릴리스 푸시 후 GitHub Packages 설정에서 공개 여부(Public)를 1회 전환하세요.
+>
+> 태그 릴리스마다 `jjang-go/homebrew-tap`을 자동 갱신하려면 저장소 시크릿에 `homebrew-tap` 푸시 권한을 가진 `HOMEBREW_TAP_TOKEN`을 등록하세요. 시크릿이 없으면 해당 스텝은 안전하게 건너뜁니다.
 
 ## 추가 문서
 
