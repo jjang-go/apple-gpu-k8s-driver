@@ -9,7 +9,7 @@ Homebrew 2줄 빠른 설치(`brew install jjang-go/tap/apple-gpu-hostd` + `apple
 ### 1. `apple-gpu-hostd` 다운로드 및 체크섬 검증
 
 ```bash
-VERSION=0.1.0
+VERSION=0.2.0
 BASE_URL="https://github.com/jjang-go/apple-gpu-k8s-driver/releases/download/v${VERSION}"
 curl -fsSLO "${BASE_URL}/apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz"
 curl -fsSLO "${BASE_URL}/checksums.txt"
@@ -41,13 +41,13 @@ kubectl create secret generic apple-gpu-hostd-token \
 
 helm upgrade --install apple-gpu \
   oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver \
-  --version 0.1.0 \
+  --version 0.2.0 \
   --namespace apple-gpu-system \
   --set hostd.endpoint=http://host.orb.internal:9443 \
   --set hostd.existingSecretName=apple-gpu-hostd-token
 ```
 
-차트는 `ghcr.io/jjang-go/apple-gpu-dra-driver:0.1.0` 이미지를 자동으로 가져옵니다(`image.tag` 기본값은 `Chart.yaml`의 `appVersion`). GPU `ResourceSlice` 게시 여부를 확인하세요.
+차트는 `ghcr.io/jjang-go/apple-gpu-dra-driver:0.2.0` 이미지를 자동으로 가져옵니다(`image.tag` 기본값은 `Chart.yaml`의 `appVersion`). GPU `ResourceSlice` 게시 여부를 확인하세요.
 
 ```bash
 kubectl get resourceslices

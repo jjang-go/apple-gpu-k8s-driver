@@ -2,8 +2,8 @@ apiVersion: v2
 name: apple-gpu-k8s-driver
 description: Kubernetes DRA driver exposing macOS Apple Silicon Metal GPUs via apple-gpu-hostd
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.2.0
+appVersion: "0.2.0"
 home: https://github.com/jjang-go/apple-gpu-k8s-driver
 sources:
   - https://github.com/jjang-go/apple-gpu-k8s-driver
