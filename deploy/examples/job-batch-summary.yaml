@@ -1,0 +1,43 @@
+# apple-gpu-service DeviceClass로 메모리 용량(8Gi)만 지정하는 배치 추론 Job 예제.
+# cel·opaque 없이 동작하며, Job 완료 즉시 통합 메모리 예산과 Claim 토큰이 회수된다.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: gpu-batch-8gi
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: apple-gpu-service
+            capacity:
+              requests:
+                memory: 8Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: batch-summary-job
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      resourceClaims:
+        - name: gpu
+          resourceClaimTemplateName: gpu-batch-8gi
+      containers:
+        - name: summarizer
+          image: curlimages/curl:8.11.1
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              curl -sf "${OPENAI_BASE_URL}/chat/completions" \
+                -H "Authorization: Bearer ${OPENAI_API_KEY}" \
+                -H "Content-Type: application/json" \
+                -d '{"model":"qwen2.5:3b","messages":[{"role":"user","content":"Summarize why DRA simplifies GPU scheduling on Kubernetes in 3 bullets."}]}'
+          resources:
+            claims:
+              - name: gpu

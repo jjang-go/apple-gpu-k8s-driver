@@ -181,3 +181,103 @@ func TestDriverReconcileOrphansAndHandleError(t *testing.T) {
 		t.Fatal("치명 오류에서 onFatal이 호출되지 않았습니다")
 	}
 }
+
+func TestDriverClassConfigAndClaimOverride(t *testing.T) {
+	writer, err := NewCDIWriter(filepath.Join(t.TempDir(), "cdi"), DefaultDriverName)
+	if err != nil {
+		t.Fatalf("NewCDIWriter 실패: %v", err)
+	}
+	host := newFakeHostClient()
+	drv := NewDriver(DefaultDriverName, host, writer, nil)
+
+	// 1) FromClass 기본 설정만 있을 때(mode: metal-service) 정상 적용 확인
+	classOnly := &resourceapi.ResourceClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "ext-claim", Namespace: "default", UID: types.UID("uid-class-only")},
+		Status: resourceapi.ResourceClaimStatus{
+			Allocation: &resourceapi.AllocationResult{
+				Devices: resourceapi.DeviceAllocationResult{
+					Results: []resourceapi.DeviceRequestAllocationResult{
+						{
+							Request: "gpu",
+							Driver:  DefaultDriverName,
+							Pool:    "node-0",
+							Device:  DefaultDeviceName,
+							ConsumedCapacity: map[resourceapi.QualifiedName]resource.Quantity{
+								"memory": resource.MustParse("4Gi"),
+							},
+						},
+					},
+					Config: []resourceapi.DeviceAllocationConfiguration{
+						{
+							Source: resourceapi.AllocationConfigSourceClass,
+							DeviceConfiguration: resourceapi.DeviceConfiguration{
+								Opaque: &resourceapi.OpaqueDeviceConfiguration{
+									Driver:     DefaultDriverName,
+									Parameters: runtime.RawExtension{Raw: []byte(`{"mode":"metal-service"}`)},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	res1, err := drv.PrepareResourceClaims(context.Background(), []*resourceapi.ResourceClaim{classOnly})
+	if err != nil || res1[classOnly.UID].Err != nil {
+		t.Fatalf("FromClass 준비 실패: res=%+v err=%v", res1, err)
+	}
+	if host.lastReq.Mode != api.ModeMetalService || host.lastReq.MemoryMiB != 4096 {
+		t.Fatalf("FromClass 요청 필드 불일치: %+v", host.lastReq)
+	}
+
+	// 2) FromClaim이 슬라이스 앞에 있고 FromClass가 뒤에 있어도 FromClaim 값이 우선 적용돼야 한다.
+	claimOverride := &resourceapi.ResourceClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "override-claim", Namespace: "default", UID: types.UID("uid-override")},
+		Status: resourceapi.ResourceClaimStatus{
+			Allocation: &resourceapi.AllocationResult{
+				Devices: resourceapi.DeviceAllocationResult{
+					Results: []resourceapi.DeviceRequestAllocationResult{
+						{
+							Request: "gpu",
+							Driver:  DefaultDriverName,
+							Pool:    "node-0",
+							Device:  DefaultDeviceName,
+							ConsumedCapacity: map[resourceapi.QualifiedName]resource.Quantity{
+								"memory": resource.MustParse("8Gi"),
+							},
+						},
+					},
+					Config: []resourceapi.DeviceAllocationConfiguration{
+						{
+							Source: resourceapi.AllocationConfigSourceClaim,
+							DeviceConfiguration: resourceapi.DeviceConfiguration{
+								Opaque: &resourceapi.OpaqueDeviceConfiguration{
+									Driver:     DefaultDriverName,
+									Parameters: runtime.RawExtension{Raw: []byte(`{"mode":"ggml-rpc","ttlSeconds":600}`)},
+								},
+							},
+						},
+						{
+							Source: resourceapi.AllocationConfigSourceClass,
+							DeviceConfiguration: resourceapi.DeviceConfiguration{
+								Opaque: &resourceapi.OpaqueDeviceConfiguration{
+									Driver:     DefaultDriverName,
+									Parameters: runtime.RawExtension{Raw: []byte(`{"mode":"metal-service","ttlSeconds":120}`)},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	res2, err := drv.PrepareResourceClaims(context.Background(), []*resourceapi.ResourceClaim{claimOverride})
+	if err != nil || res2[claimOverride.UID].Err != nil {
+		t.Fatalf("FromClaim 오버라이드 준비 실패: res=%+v err=%v", res2, err)
+	}
+	if host.lastReq.Mode != api.ModeGGMLRPC || host.lastReq.TTLSeconds != 600 || host.lastReq.MemoryMiB != 8192 {
+		t.Fatalf("FromClaim 우선 적용 실패: %+v", host.lastReq)
+	}
+}

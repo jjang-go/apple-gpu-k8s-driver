@@ -1,0 +1,65 @@
+# apple-gpu-rpc DeviceClass로 llama-server 1개를 공유 게이트웨이로 띄우는 Deployment + Service 예제.
+# 클러스터 내 다른 앱 Pod는 GPU Claim 없이 http://llama-gateway:8080/v1 을 호출할 수 있다.
+# 참고: <your-rpc-enabled-llama-server-image>는 -DGGML_RPC=ON으로 빌드된 이미지를 사용해야 한다.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: gpu-gateway-8gi
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: apple-gpu-rpc
+            capacity:
+              requests:
+                memory: 8Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llama-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: llama-gateway
+  template:
+    metadata:
+      labels:
+        app: llama-gateway
+    spec:
+      resourceClaims:
+        - name: gpu
+          resourceClaimTemplateName: gpu-gateway-8gi
+      containers:
+        - name: llama-server
+          image: <your-rpc-enabled-llama-server-image>
+          ports:
+            - containerPort: 8080
+          command: ["sh", "-c"]
+          args:
+            - exec llama-server -m /models/model.gguf --rpc "$GGML_RPC_SERVERS" -ngl 99 --host 0.0.0.0 --port 8080
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+          resources:
+            claims:
+              - name: gpu
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: llama-models-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llama-gateway
+spec:
+  selector:
+    app: llama-gateway
+  ports:
+    - port: 8080
+      targetPort: 8080

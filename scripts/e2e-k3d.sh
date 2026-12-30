@@ -365,4 +365,123 @@ REVOKED_CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST \
 echo "revoked token status: $REVOKED_CODE"
 [ "$REVOKED_CODE" = "401" ]
 
-echo "=== ALL 6 E2E CHECKS PASSED ==="
+echo "=== [검증 7] NVIDIA식 2줄 extendedResourceName 및 DeviceClass 기본 설정 확인 ==="
+for dc in gpu.apple.com apple-gpu-service apple-gpu-rpc; do
+  kubectl get deviceclass "$dc" >/dev/null
+done
+kubectl get deviceclasses -o custom-columns='NAME:.metadata.name,EXTENDED:.spec.extendedResourceName'
+
+kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-simple-metal
+spec:
+  restartPolicy: Never
+  containers:
+    - name: app
+      image: alpine:3.21
+      command: ["sh", "-c"]
+      args:
+        - |
+          set -e
+          test -n "$OPENAI_BASE_URL"
+          test -n "$OPENAI_API_KEY"
+          test -n "$OLLAMA_HOST"
+          RESP="$(wget -qO- --header="Authorization: Bearer $OPENAI_API_KEY" --header="Content-Type: application/json" --post-data='{"model":"test"}' "$OPENAI_BASE_URL/chat/completions")"
+          echo "SIMPLE_MS_RESP=$RESP"
+          echo "$RESP" | grep -q "metal-service-ok"
+          echo "$RESP" | grep -q '"auth_leaked": false'
+          sleep 3600
+      resources:
+        limits:
+          gpu.apple.com/metal: 1
+EOF
+
+kubectl wait --for=condition=Ready pod/pod-simple-metal --timeout=90s
+for _ in $(seq 1 15); do
+  if kubectl logs pod/pod-simple-metal 2>/dev/null | grep -q "SIMPLE_MS_RESP="; then
+    break
+  fi
+  sleep 1
+done
+kubectl logs pod/pod-simple-metal
+kubectl logs pod/pod-simple-metal | grep -q "SIMPLE_MS_RESP=.*metal-service-ok"
+
+DEV_SIMPLE_MS="$(curl -sf -H "Authorization: Bearer ${ADMIN_TOKEN}" "http://127.0.0.1:${HOSTD_PORT}/v1/device")"
+echo "pod-simple-metal device state: $DEV_SIMPLE_MS"
+[ "$(jq -r '.allocatedLeaseMiB' <<<"$DEV_SIMPLE_MS")" = "4096" ]
+
+SIMPLE_LEASE_ID="$(kubectl exec pod/pod-simple-metal -- printenv APPLE_GPU_LEASE_ID)"
+SIMPLE_TOKEN="$(kubectl exec pod/pod-simple-metal -- printenv APPLE_GPU_TOKEN)"
+kubectl delete pod pod-simple-metal --wait=true
+
+RECOVERED_SIMPLE_MS=0
+for _ in $(seq 1 20); do
+  DEV_JSON="$(curl -sf -H "Authorization: Bearer ${ADMIN_TOKEN}" "http://127.0.0.1:${HOSTD_PORT}/v1/device")"
+  if [ "$(jq -r '.activeLeases' <<<"$DEV_JSON")" = "0" ]; then
+    echo "pod-simple-metal 회수 완료: $DEV_JSON"
+    RECOVERED_SIMPLE_MS=1
+    break
+  fi
+  sleep 1
+done
+[ "$RECOVERED_SIMPLE_MS" -eq 1 ]
+
+SIMPLE_REVOKED_CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+  -H "Authorization: Bearer ${SIMPLE_TOKEN}" \
+  -d '{}' \
+  "http://127.0.0.1:${HOSTD_PORT}/v1/proxy/${SIMPLE_LEASE_ID}/v1/chat/completions")"
+echo "pod-simple-metal revoked token status: $SIMPLE_REVOKED_CODE"
+[ "$SIMPLE_REVOKED_CODE" = "401" ]
+
+kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-simple-rpc
+spec:
+  restartPolicy: Never
+  containers:
+    - name: app
+      image: alpine:3.21
+      command: ["sh", "-c"]
+      args:
+        - |
+          set -e
+          echo "ENV GGML_RPC_SERVERS=$GGML_RPC_SERVERS"
+          HOST="${GGML_RPC_SERVERS%:*}"
+          PORT="${GGML_RPC_SERVERS##*:}"
+          RESP="$(nc -w 5 "$HOST" "$PORT")"
+          echo "SIMPLE_RPC_RESP=$RESP"
+          echo "$RESP" | grep -q "Apple"
+          sleep 3600
+      resources:
+        limits:
+          gpu.apple.com/rpc: 1
+EOF
+
+kubectl wait --for=condition=Ready pod/pod-simple-rpc --timeout=90s
+for _ in $(seq 1 15); do
+  if kubectl logs pod/pod-simple-rpc 2>/dev/null | grep -q "SIMPLE_RPC_RESP="; then
+    break
+  fi
+  sleep 1
+done
+kubectl logs pod/pod-simple-rpc
+kubectl logs pod/pod-simple-rpc | grep -q "SIMPLE_RPC_RESP=.*Apple"
+
+kubectl delete pod pod-simple-rpc --wait=true
+RECOVERED_SIMPLE_RPC=0
+for _ in $(seq 1 20); do
+  DEV_JSON="$(curl -sf -H "Authorization: Bearer ${ADMIN_TOKEN}" "http://127.0.0.1:${HOSTD_PORT}/v1/device")"
+  if [ "$(jq -r '.activeLeases' <<<"$DEV_JSON")" = "0" ]; then
+    echo "pod-simple-rpc 회수 완료: $DEV_JSON"
+    RECOVERED_SIMPLE_RPC=1
+    break
+  fi
+  sleep 1
+done
+[ "$RECOVERED_SIMPLE_RPC" -eq 1 ]
+
+echo "=== ALL 7 E2E CHECKS PASSED ==="

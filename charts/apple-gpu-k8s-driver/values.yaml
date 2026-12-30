@@ -6,6 +6,18 @@ image:
 
 driverName: gpu.apple.com
 
+deviceClasses:
+  service:
+    enabled: true
+    name: apple-gpu-service
+    # Kubernetes 1.36+(DRAExtendedResource Beta 기본 활성)에서 resources.limits 2줄 문법을 지원한다.
+    # 1.34~1.35 클러스터에서는 빈 문자열("")로 비활성화할 수 있다.
+    extendedResourceName: gpu.apple.com/metal
+  rpc:
+    enabled: true
+    name: apple-gpu-rpc
+    extendedResourceName: gpu.apple.com/rpc
+
 hostd:
   # 비워 두면 host.k3d.internal, host.orb.internal, host.docker.internal 등을 자동 탐지한다.
   endpoint: ""

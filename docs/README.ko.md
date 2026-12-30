@@ -245,9 +245,37 @@ kubectl get resourceslices
 
 ## 사용 예시
 
-### GPU `ResourceClaim`을 연결한 Pod 배포
+### NVIDIA식 2줄 빠른 시작 (Kubernetes 1.36+)
 
-CDI가 주입하는 `GGML_RPC_SERVERS`는 Pod 스펙 환경변수가 아닌 컨테이너 런타임 주입 변수이므로 `sh -c` 안에서 `$GGML_RPC_SERVERS`로 확장해야 합니다.
+`DRAExtendedResource`(Kubernetes 1.36+ Beta 기본 활성)를 통해 Helm 차트가 `apple-gpu-service`를 `gpu.apple.com/metal`에, `apple-gpu-rpc`를 `gpu.apple.com/rpc`에 자동 연결합니다. `ResourceClaimTemplate`, CEL 셀렉터, `opaque` 설정 없이 `resources.limits` 2줄만 적으면 됩니다(기본 통합 메모리 예산 `4Gi`):
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: metal-service-demo
+spec:
+  restartPolicy: Never
+  containers:
+    - name: app
+      image: curlimages/curl:8.11.1
+      command: ["sh", "-c"]
+      args:
+        - |
+          curl -sf "${OPENAI_BASE_URL}/chat/completions" \
+            -H "Authorization: Bearer ${OPENAI_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{"model":"qwen2.5:3b","messages":[{"role":"user","content":"Say hello in Korean."}]}'
+      resources:
+        limits:
+          gpu.apple.com/metal: 1
+```
+
+> `ggml-rpc` 모드는 `gpu.apple.com/rpc: 1`을 사용합니다. Kubernetes 1.34~1.35에서는 `deviceClasses.service.extendedResourceName=""` / `deviceClasses.rpc.extendedResourceName=""`로 끄고 아래 `ResourceClaimTemplate` 방식을 사용하세요.
+
+### 메모리 용량 직접 지정 (`apple-gpu-service` / `apple-gpu-rpc`)
+
+`apple-gpu-service`와 `apple-gpu-rpc` `DeviceClass`에 모드와 CEL 셀렉터가 내장되어 있어 `cel`·`opaque` 없이 메모리 크기만 적으면 됩니다. `ggml-rpc` 모드에서는 CDI가 런타임에 주입하는 `$GGML_RPC_SERVERS`를 `sh -c` 안에서 확장해야 합니다:
 
 ```yaml
 apiVersion: resource.k8s.io/v1
@@ -260,10 +288,10 @@ spec:
       requests:
         - name: gpu
           exactly:
-            deviceClassName: gpu.apple.com
+            deviceClassName: apple-gpu-rpc
             capacity:
               requests:
-                memory: 4Gi
+                memory: 8Gi
 ---
 apiVersion: v1
 kind: Pod
@@ -285,7 +313,13 @@ spec:
           - name: gpu
 ```
 
-`ggml-rpc` 기본 예제 매니페스트는 [deploy/examples/pod-llama-rpc.yaml](../deploy/examples/pod-llama-rpc.yaml), `metal-service`(Ollama / OpenAI 호환 프록시) 예제 매니페스트는 [deploy/examples/pod-metal-service.yaml](../deploy/examples/pod-metal-service.yaml)에 있습니다.
+#### 예제 매니페스트 (`deploy/examples/`)
+
+- [pod-metal-service.yaml](../deploy/examples/pod-metal-service.yaml) — 2줄 `gpu.apple.com/metal: 1` Pod
+- [pod-llama-rpc.yaml](../deploy/examples/pod-llama-rpc.yaml) — `apple-gpu-rpc` `8Gi` 메모리 지정 Pod
+- [deployment-openai-app.yaml](../deploy/examples/deployment-openai-app.yaml) — 2줄 Python HTTP API Deployment + Service
+- [job-batch-summary.yaml](../deploy/examples/job-batch-summary.yaml) — `apple-gpu-service`(`8Gi`) 배치 추론 `Job`
+- [deployment-llama-gateway.yaml](../deploy/examples/deployment-llama-gateway.yaml) — 공유 `llama-server` 게이트웨이 Deployment + Service (`apple-gpu-rpc`)
 
 ### Prometheus 메트릭 조회
 
@@ -304,7 +338,7 @@ helm lint charts/apple-gpu-k8s-driver
 ./scripts/e2e-k3d.sh
 ```
 
-`scripts/e2e-k3d.sh`는 `/tmp/apple-gpu-dev.kubeconfig`와 임시 `k3d-apple-gpu-dev` 클러스터만 사용하므로 기존 `~/.kube/config`나 클러스터를 건드리지 않으며, `ResourceSlice` 게시·CDI 주입·호스트 통신·예산 초과 `Pending`·Pod 삭제 후 대기 Pod 자동 실행 및 리스 0건 회수·`metal-service` 프록시 인증/메트릭/토큰 폐기까지 검증한 뒤 모두 자동 정리합니다.
+`scripts/e2e-k3d.sh`는 `/tmp/apple-gpu-dev.kubeconfig`와 임시 `k3d-apple-gpu-dev` 클러스터만 사용하므로 기존 `~/.kube/config`나 클러스터를 건드리지 않으며, `ResourceSlice` 게시·CDI 주입·호스트 통신·예산 초과 `Pending`·Pod 삭제 후 대기 Pod 자동 실행 및 리스 0건 회수·`metal-service` 프록시 인증/메트릭/토큰 폐기·NVIDIA식 2줄 `extendedResourceName`(`gpu.apple.com/metal: 1`, `gpu.apple.com/rpc: 1`)까지 검증한 뒤 모두 자동 정리합니다.
 
 ## 자주 발생하는 문제와 해결 방법
 
