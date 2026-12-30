@@ -249,3 +249,56 @@ func TestManagerReapExpiredAndShutdown(t *testing.T) {
 		t.Fatalf("Shutdown 이후 활성 리스가 남아 있습니다: %+v", mgr.List())
 	}
 }
+
+func TestManagerAuthorizeLeaseAndCountsByMode(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	fbRPC := &fakeBackend{mode: api.ModeGGMLRPC}
+	fbMS := &fakeBackend{mode: api.ModeMetalService}
+	mgr, err := NewManager(newTestProvider(8192), []backend.Backend{fbRPC, fbMS}, Config{
+		DefaultTTL: 5 * time.Minute,
+		Now:        func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewManager 실패: %v", err)
+	}
+
+	l, err := mgr.Create(context.Background(), api.CreateLeaseRequest{
+		ClaimUID:   "ms-1",
+		Mode:       api.ModeMetalService,
+		MemoryMiB:  2048,
+		TTLSeconds: 60,
+	})
+	if err != nil {
+		t.Fatalf("Create 실패: %v", err)
+	}
+
+	if got, ok := mgr.AuthorizeLease(l.LeaseID, l.Token); !ok || got.ClaimUID != "ms-1" {
+		t.Fatalf("유효 토큰 인증 실패: ok=%v lease=%+v", ok, got)
+	}
+	if _, ok := mgr.AuthorizeLease(l.LeaseID, "wrong-token"); ok {
+		t.Fatal("잘못된 토큰이 통과했습니다")
+	}
+	if _, ok := mgr.AuthorizeLease("unknown", l.Token); ok {
+		t.Fatal("없는 leaseID가 통과했습니다")
+	}
+
+	counts := mgr.ActiveCountsByMode()
+	if counts[api.ModeMetalService] != 1 || counts[api.ModeGGMLRPC] != 0 {
+		t.Fatalf("모드별 리스 개수 불일치: %+v", counts)
+	}
+
+	// 만료 시 즉시 거부되어야 한다.
+	now = now.Add(2 * time.Minute)
+	if _, ok := mgr.AuthorizeLease(l.LeaseID, l.Token); ok {
+		t.Fatal("만료된 리스 토큰이 통과했습니다")
+	}
+
+	// 유효 시간으로 되돌린 뒤 삭제 시에도 즉시 거부되어야 한다.
+	now = now.Add(-90 * time.Second)
+	if err := mgr.Delete(context.Background(), "ms-1"); err != nil {
+		t.Fatalf("Delete 실패: %v", err)
+	}
+	if _, ok := mgr.AuthorizeLease(l.LeaseID, l.Token); ok {
+		t.Fatal("삭제된 리스 토큰이 통과했습니다")
+	}
+}

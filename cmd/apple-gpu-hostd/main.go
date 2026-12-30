@@ -17,27 +17,49 @@ import (
 
 	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/backend"
 	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/hostd"
+	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/launchd"
 	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/lease"
 	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/metal"
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "install":
+			runInstall(os.Args[2:])
+			return
+		case "status":
+			runStatus()
+			return
+		case "uninstall":
+			runUninstall(os.Args[2:])
+			return
+		}
+	}
+
 	var (
-		listenAddr       = flag.String("listen", "127.0.0.1:9443", "HTTP API 바인딩 주소")
-		allowNonLoopback = flag.Bool("allow-non-loopback", false, "비-루프백 바인딩 허용 (관리 토큰 필수)")
-		adminToken       = flag.String("admin-token", os.Getenv("APPLE_GPU_ADMIN_TOKEN"), "관리 API Bearer 토큰 (환경변수 APPLE_GPU_ADMIN_TOKEN 권장)")
-		rpcServerBin     = flag.String("rpc-server-bin", "rpc-server", "ggml-rpc 서버 바이너리 경로")
-		rpcBindHost      = flag.String("rpc-bind-host", "127.0.0.1", "ggml-rpc 서버 바인딩 호스트")
-		advertiseHost    = flag.String("advertise-host", "", "클라이언트에 광고할 호스트 주소 (비우면 rpc-bind-host)")
-		memLimitMiB      = flag.Uint64("memory-limit-mib", 0, "총 리스 메모리 예산 MiB (0이면 Metal 권장값 사용)")
-		leaseTTL         = flag.Duration("lease-ttl", 15*time.Minute, "기본 리스 TTL")
-		reapInterval     = flag.Duration("reap-interval", 30*time.Second, "만료 리스 회수 주기")
-		printDevice      = flag.Bool("print-device", false, "Metal 디바이스 정보를 JSON으로 출력하고 종료")
+		listenAddr           = flag.String("listen", "127.0.0.1:9443", "HTTP API 바인딩 주소")
+		allowNonLoopback     = flag.Bool("allow-non-loopback", false, "비-루프백 바인딩 허용 (관리 토큰 필수)")
+		adminToken           = flag.String("admin-token", os.Getenv("APPLE_GPU_ADMIN_TOKEN"), "관리 API Bearer 토큰 (환경변수 APPLE_GPU_ADMIN_TOKEN 권장)")
+		adminTokenFile       = flag.String("admin-token-file", os.Getenv("APPLE_GPU_ADMIN_TOKEN_FILE"), "관리 API Bearer 토큰 파일 경로")
+		rpcServerBin         = flag.String("rpc-server-bin", "rpc-server", "ggml-rpc 서버 바이너리 경로")
+		rpcBindHost          = flag.String("rpc-bind-host", "127.0.0.1", "ggml-rpc 서버 바인딩 호스트")
+		advertiseHost        = flag.String("advertise-host", "", "클라이언트에 광고할 호스트 주소 (비우면 rpc-bind-host)")
+		metalServiceUpstream = flag.String("metal-service-upstream", "http://127.0.0.1:11434", "호스트 네이티브 metal-service 업스트림 URL (Ollama/MLX 등)")
+		memLimitMiB          = flag.Uint64("memory-limit-mib", 0, "총 리스 메모리 예산 MiB (0이면 Metal 권장값 사용)")
+		leaseTTL             = flag.Duration("lease-ttl", 15*time.Minute, "기본 리스 TTL")
+		reapInterval         = flag.Duration("reap-interval", 30*time.Second, "만료 리스 회수 주기")
+		printDevice          = flag.Bool("print-device", false, "Metal 디바이스 정보를 JSON으로 출력하고 종료")
 	)
 	flag.Parse()
 
+	resolvedToken, err := resolveAdminToken(*adminToken, *adminTokenFile)
+	if err != nil {
+		log.Fatalf("관리 토큰 로드 실패: %v", err)
+	}
+
 	if !*printDevice {
-		if err := validateBindConfig(*listenAddr, *rpcBindHost, *adminToken, *allowNonLoopback); err != nil {
+		if err := validateBindConfig(*listenAddr, *rpcBindHost, resolvedToken, *allowNonLoopback); err != nil {
 			log.Fatalf("바인딩 설정 거부: %v", err)
 		}
 	}
@@ -49,7 +71,17 @@ func main() {
 		AdvertiseHost: *advertiseHost,
 	})
 
-	mgr, err := lease.NewManager(provider, []backend.Backend{rpcBackend}, lease.Config{
+	advBaseURL := buildAdvertiseBaseURL(*listenAddr, *advertiseHost)
+	msBackend, err := backend.NewMetalServiceBackend(backend.MetalServiceConfig{
+		UpstreamURL:      *metalServiceUpstream,
+		AdvertiseBaseURL: advBaseURL,
+		AllowNonLoopback: *allowNonLoopback,
+	})
+	if err != nil {
+		log.Fatalf("metal-service 백엔드 초기화 실패: %v", err)
+	}
+
+	mgr, err := lease.NewManager(provider, []backend.Backend{rpcBackend, msBackend}, lease.Config{
 		TotalMemoryMiB: *memLimitMiB,
 		DefaultTTL:     *leaseTTL,
 	})
@@ -91,22 +123,24 @@ func main() {
 	}
 
 	apiServer := hostd.NewServer(mgr, hostd.Config{
-		AdminToken:   *adminToken,
-		AllowAnyHost: *allowNonLoopback,
+		AdminToken:           resolvedToken,
+		AllowAnyHost:         *allowNonLoopback,
+		MetalServiceUpstream: msBackend.Upstream(),
+		TelemetryProvider:    metal.NewSystemTelemetryProvider(),
 	})
 	httpServer := &http.Server{
 		Addr:              *listenAddr,
 		Handler:           apiServer.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      5 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 16,
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("apple-gpu-hostd 시작: listen=%s rpcBind=%s", *listenAddr, *rpcBindHost)
+		log.Printf("apple-gpu-hostd 시작: listen=%s rpcBind=%s metalUpstream=%s", *listenAddr, *rpcBindHost, *metalServiceUpstream)
 		errCh <- httpServer.ListenAndServe()
 	}()
 
@@ -126,6 +160,85 @@ func main() {
 			fmt.Fprintf(os.Stderr, "리스 정리 오류: %v\n", err)
 		}
 	}
+}
+
+func runInstall(args []string) {
+	exe, err := os.Executable()
+	if err != nil {
+		log.Fatalf("실행 파일 경로 확인 실패: %v", err)
+	}
+	cfg, err := launchd.DefaultConfig(exe)
+	if err != nil {
+		log.Fatalf("기본 LaunchAgent 설정 실패: %v", err)
+	}
+
+	fs := flag.NewFlagSet("install", flag.ExitOnError)
+	fs.StringVar(&cfg.ListenAddr, "listen", cfg.ListenAddr, "HTTP API 바인딩 주소")
+	fs.StringVar(&cfg.RPCBindHost, "rpc-bind-host", cfg.RPCBindHost, "ggml-rpc 바인딩 호스트")
+	fs.StringVar(&cfg.AdvertiseHost, "advertise-host", cfg.AdvertiseHost, "클라이언트에 광고할 호스트 주소")
+	fs.StringVar(&cfg.RPCServerBin, "rpc-server-bin", cfg.RPCServerBin, "ggml-rpc 바이너리 경로")
+	fs.StringVar(&cfg.MetalServiceUpstream, "metal-service-upstream", cfg.MetalServiceUpstream, "metal-service 업스트림 URL")
+	fs.StringVar(&cfg.TokenFile, "admin-token-file", cfg.TokenFile, "관리 토큰 파일 경로")
+	fs.StringVar(&cfg.PlistPath, "plist-path", cfg.PlistPath, "LaunchAgent plist 경로")
+	fs.StringVar(&cfg.LogPath, "log-path", cfg.LogPath, "로그 파일 경로")
+	fs.BoolVar(&cfg.DryRun, "dry-run", false, "실제 파일 작성·등록 없이 출력만 수행")
+	_ = fs.Parse(args)
+
+	out, err := launchd.Install(context.Background(), cfg, nil)
+	if err != nil {
+		log.Fatalf("LaunchAgent 설치 실패: %v", err)
+	}
+	fmt.Print(out)
+}
+
+func runStatus() {
+	out, err := launchd.Status(context.Background(), nil)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	fmt.Println(out)
+}
+
+func runUninstall(args []string) {
+	cfg, err := launchd.DefaultConfig("")
+	if err != nil {
+		log.Fatalf("기본 LaunchAgent 설정 실패: %v", err)
+	}
+	fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
+	fs.StringVar(&cfg.PlistPath, "plist-path", cfg.PlistPath, "LaunchAgent plist 경로")
+	fs.StringVar(&cfg.TokenFile, "admin-token-file", cfg.TokenFile, "관리 토큰 파일 경로")
+	_ = fs.Parse(args)
+
+	out, err := launchd.Uninstall(context.Background(), cfg, nil)
+	if err != nil {
+		log.Fatalf("LaunchAgent 제거 실패: %v", err)
+	}
+	fmt.Print(out)
+}
+
+func resolveAdminToken(inline, filePath string) (string, error) {
+	if trimmed := strings.TrimSpace(inline); trimmed != "" {
+		return trimmed, nil
+	}
+	if strings.TrimSpace(filePath) == "" {
+		return "", nil
+	}
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(raw)), nil
+}
+
+func buildAdvertiseBaseURL(listenAddr, advertiseHost string) string {
+	host, port, err := net.SplitHostPort(listenAddr)
+	if err != nil {
+		return "http://127.0.0.1:9443"
+	}
+	if trimmed := strings.TrimSpace(advertiseHost); trimmed != "" {
+		host = trimmed
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }
 
 func validateBindConfig(listenAddr, rpcBindHost, adminToken string, allowNonLoopback bool) error {

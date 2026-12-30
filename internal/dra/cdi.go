@@ -58,6 +58,13 @@ func (w *CDIWriter) WriteClaimSpec(claimUID string, lease api.Lease) (string, er
 	if lease.Mode == api.ModeGGMLRPC {
 		env = append(env, fmt.Sprintf("GGML_RPC_SERVERS=%s", lease.Endpoint))
 	}
+	if lease.Mode == api.ModeMetalService {
+		env = append(env,
+			fmt.Sprintf("OPENAI_BASE_URL=%s/v1", lease.Endpoint),
+			fmt.Sprintf("OPENAI_API_KEY=%s", lease.Token),
+			fmt.Sprintf("OLLAMA_HOST=%s", lease.Endpoint),
+		)
+	}
 
 	spec := &cdispec.Spec{
 		Kind: w.kind(),

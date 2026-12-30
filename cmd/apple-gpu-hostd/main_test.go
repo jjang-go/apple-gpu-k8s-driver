@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestValidateBindConfig(t *testing.T) {
 	cases := []struct {
@@ -28,5 +32,21 @@ func TestValidateBindConfig(t *testing.T) {
 				t.Fatalf("validateBindConfig() err=%v wantErr=%v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestResolveAdminTokenAndAdvertiseURL(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "admin.token")
+	if err := os.WriteFile(tokenFile, []byte("file-secret\n"), 0o600); err != nil {
+		t.Fatalf("토큰 파일 작성 실패: %v", err)
+	}
+	if got, err := resolveAdminToken("inline-secret", tokenFile); err != nil || got != "inline-secret" {
+		t.Fatalf("인라인 우선 실패: got=%q err=%v", got, err)
+	}
+	if got, err := resolveAdminToken("", tokenFile); err != nil || got != "file-secret" {
+		t.Fatalf("파일 로드 실패: got=%q err=%v", got, err)
+	}
+	if got := buildAdvertiseBaseURL("127.0.0.1:19443", "host.orb.internal"); got != "http://host.orb.internal:19443" {
+		t.Fatalf("Advertise URL 불일치: got=%q", got)
 	}
 }

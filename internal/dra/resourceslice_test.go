@@ -16,6 +16,7 @@ func TestBuildDriverResources(t *testing.T) {
 		RecommendedMaxWorkingSetMiB: 18186,
 		AllocatedLeaseMiB:           0,
 		AvailableLeaseMiB:           18186,
+		SupportedModes:              []api.Mode{api.ModeGGMLRPC, api.ModeMetalService},
 	}
 
 	res := BuildDriverResources("k3d-apple-gpu-dev-server-0", dev)
@@ -36,6 +37,9 @@ func TestBuildDriverResources(t *testing.T) {
 	}
 	if !*d.Attributes["unifiedMemory"].BoolValue {
 		t.Fatalf("unifiedMemory 속성이 true여야 합니다")
+	}
+	if !*d.Attributes["metalService"].BoolValue {
+		t.Fatalf("metalService 속성이 true여야 합니다")
 	}
 
 	capMem := d.Capacity["memory"]

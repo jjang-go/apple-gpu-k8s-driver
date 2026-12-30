@@ -3,6 +3,7 @@ package lease
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -284,6 +285,44 @@ func (m *Manager) List() []api.Lease {
 		return out[i].CreatedAt.Before(out[j].CreatedAt)
 	})
 	return out
+}
+
+// AuthorizeLease는 leaseID와 Claim 토큰을 상수 시간으로 검증하고 만료되지 않은 리스를 반환한다.
+func (m *Manager) AuthorizeLease(leaseID, token string) (api.Lease, bool) {
+	if leaseID == "" || token == "" {
+		return api.Lease{}, false
+	}
+	now := m.now()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, entry := range m.leases {
+		if entry.lease.LeaseID != leaseID {
+			continue
+		}
+		if now.After(entry.lease.ExpiresAt) {
+			return api.Lease{}, false
+		}
+		if subtle.ConstantTimeCompare([]byte(token), []byte(entry.lease.Token)) != 1 {
+			return api.Lease{}, false
+		}
+		return entry.lease, true
+	}
+	return api.Lease{}, false
+}
+
+// ActiveCountsByMode는 등록된 백엔드 모드별 활성 리스 개수를 반환한다.
+func (m *Manager) ActiveCountsByMode() map[api.Mode]int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	counts := make(map[api.Mode]int, len(m.supportedModes))
+	for _, mode := range m.supportedModes {
+		counts[mode] = 0
+	}
+	for _, entry := range m.leases {
+		counts[entry.lease.Mode]++
+	}
+	return counts
 }
 
 // ReapExpired는 만료된 리스를 제거하고 백엔드 워커를 종료한 뒤 정리한 개수를 반환한다.

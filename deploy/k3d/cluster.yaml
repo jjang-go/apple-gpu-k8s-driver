@@ -5,10 +5,7 @@ metadata:
 servers: 1
 agents: 0
 image: rancher/k3s:v1.36.4-k3s1
-volumes:
-  - volume: /Volumes/SSDP411TB/projects/apple-gpu-k8s-driver/deploy/k3d/10-cdi.toml:/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/10-cdi.toml:ro
-    nodeFilters:
-      - server:*
+# containerd CDI 설정(deploy/k3d/10-cdi.toml)은 scripts/e2e-k3d.sh가 --volume 플래그로 동적 마운트한다.
 options:
   k3d:
     wait: true

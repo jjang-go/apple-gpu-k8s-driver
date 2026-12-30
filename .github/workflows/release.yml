@@ -1,0 +1,220 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions: {}
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      owner: ${{ steps.meta.outputs.owner }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: azure/setup-helm@v4
+
+      - name: 태그 버전 및 Chart.yaml 정합성 검증
+        id: meta
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_NAME#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "유효하지 않은 SemVer 태그입니다: ${TAG_NAME}" >&2
+            exit 1
+          fi
+
+          CHART_VERSION="$(awk '/^version:[[:space:]]*/ { print $2; exit }' charts/apple-gpu-k8s-driver/Chart.yaml)"
+          APP_VERSION="$(awk '/^appVersion:[[:space:]]*/ { gsub(/"/, "", $2); print $2; exit }' charts/apple-gpu-k8s-driver/Chart.yaml)"
+
+          if [ "$CHART_VERSION" != "$VERSION" ]; then
+            echo "Chart.yaml version(${CHART_VERSION})과 태그(${VERSION})가 일치하지 않습니다." >&2
+            exit 1
+          fi
+          if [ "$APP_VERSION" != "$VERSION" ]; then
+            echo "Chart.yaml appVersion(${APP_VERSION})과 태그(${VERSION})가 일치하지 않습니다." >&2
+            exit 1
+          fi
+
+          OWNER="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+          PRERELEASE="false"
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+
+          {
+            echo "version=${VERSION}"
+            echo "owner=${OWNER}"
+            echo "prerelease=${PRERELEASE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Go 정적 검사 및 테스트
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: Helm 차트 린트
+        run: helm lint charts/apple-gpu-k8s-driver
+
+  publish-dra-image:
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: DRA 드라이버 정적 크로스 컴파일
+        run: |
+          set -euo pipefail
+          mkdir -p bin/linux/arm64 bin/linux/amd64
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o bin/linux/arm64/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/linux/amd64/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 이미지 메타데이터 생성
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ needs.validate.outputs.owner }}/apple-gpu-dra-driver
+          flavor: |
+            latest=auto
+          tags: |
+            type=semver,pattern={{version}}
+            type=ref,event=tag
+
+      - name: 멀티아키텍처 DRA 이미지 빌드 및 푸시
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.dra-driver
+          platforms: linux/arm64,linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  publish-helm-chart:
+    needs:
+      - validate
+      - publish-dra-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+
+      - name: Helm 차트 린트
+        run: helm lint charts/apple-gpu-k8s-driver
+
+      - name: GHCR Helm OCI 로그인 및 푸시
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ needs.validate.outputs.owner }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USER" --password-stdin
+          mkdir -p dist
+          helm package charts/apple-gpu-k8s-driver --destination dist
+          helm push "dist/apple-gpu-k8s-driver-${VERSION}.tgz" "oci://ghcr.io/${OWNER}/charts"
+
+  publish-hostd-release:
+    needs:
+      - validate
+      - publish-dra-image
+      - publish-helm-chart
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: macOS apple-gpu-hostd 빌드 및 링크 검증
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/apple-gpu-hostd ./cmd/apple-gpu-hostd
+          file dist/apple-gpu-hostd | grep -q "arm64"
+          otool -L dist/apple-gpu-hostd | grep -q "Metal.framework"
+          tar -czf "dist/apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz" -C dist apple-gpu-hostd
+          (cd dist && shasum -a 256 "apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz" > checksums.txt)
+
+      - name: GitHub Release 발행 및 아티팩트 첨부
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          OWNER: ${{ needs.validate.outputs.owner }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="dist/apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz"
+          CHECKSUMS="dist/checksums.txt"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ARCHIVE" "$CHECKSUMS" --clobber
+          else
+            NOTES="$(cat <<EOF
+          ### Artifacts
+          - DRA driver image: \`ghcr.io/${OWNER}/apple-gpu-dra-driver:${VERSION}\`
+          - Helm OCI chart: \`oci://ghcr.io/${OWNER}/charts/apple-gpu-k8s-driver:${VERSION}\`
+          - macOS host daemon: \`apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz\` (\`checksums.txt\`)
+
+          ### Install Helm Chart
+          \`\`\`bash
+          helm upgrade --install apple-gpu oci://ghcr.io/${OWNER}/charts/apple-gpu-k8s-driver \\
+            --version ${VERSION} \\
+            --namespace apple-gpu-system --create-namespace \\
+            --set hostd.endpoint=http://host.orb.internal:9443 \\
+            --set hostd.existingSecretName=apple-gpu-hostd-token
+          \`\`\`
+          EOF
+          )"
+            EXTRA_ARGS=()
+            if [ "$PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" "$ARCHIVE" "$CHECKSUMS" \
+              --title "$TAG" \
+              --generate-notes \
+              --notes "$NOTES" \
+              "${EXTRA_ARGS[@]}"
+          fi

@@ -11,29 +11,69 @@ Standard local Kubernetes environments on macOS (OrbStack, k3d, Docker Desktop, 
 `apple-gpu-k8s-driver` bridges that gap with two lightweight Go components:
 
 - **No extra VM required**: Works with your existing local K8s/K3s cluster.
-- **NVIDIA-like DRA + CDI UX**: Pods request GPU memory via a standard `ResourceClaim` (`deviceClassName: gpu.apple.com`), and containerd injects the backend endpoint and metadata automatically.
-- **Unified memory budget & automatic reclamation**: Tracks `recommendedMaxWorkingSetSize`, keeps over-budget Pods `Pending`, enforces idempotent Claim leases, reconciles orphans on startup, and stops host worker processes automatically when Pods are deleted.
-- **Loopback-only security by default**: `apple-gpu-hostd` refuses non-loopback binds without explicit opt-in and a Bearer token, validates `Host` headers against DNS rebinding, and passes a sanitized minimal environment to worker processes.
+- **NVIDIA-like DRA + CDI UX**: Pods request GPU memory via a standard `ResourceClaim` (`deviceClassName: gpu.apple.com`), and containerd injects the backend endpoint and credentials automatically.
+- **Dual execution modes**:
+  - `ggml-rpc`: Offloads `llama.cpp` layers directly to a host Metal `ggml-rpc-server`.
+  - `metal-service`: Exposes host-native Metal services (e.g., Ollama, MLX, `llama-server`) through a per-Claim token-authenticated streaming reverse proxy (`/v1/proxy/{leaseID}`), injecting `OPENAI_BASE_URL`, `OPENAI_API_KEY`, and `OLLAMA_HOST`.
+- **Unified memory budget & automatic reclamation**: Tracks `recommendedMaxWorkingSetSize`, keeps over-budget Pods `Pending`, enforces idempotent Claim leases, reconciles orphans on startup, and stops workers / revokes proxy tokens immediately when Pods are deleted.
+- **`LaunchAgent` lifecycle & Prometheus `/metrics`**: Install as a macOS background service (`apple-gpu-hostd install|status|uninstall`) with a `0600` token file, and scrape real-time `IOAccelerator` GPU utilization, memory, leases, and proxy counters.
+- **Loopback-only security by default**: `apple-gpu-hostd` refuses non-loopback binds or upstreams without explicit opt-in and a Bearer token, validates `Host` headers against DNS rebinding, strips client auth headers before proxying upstream, and passes a sanitized minimal environment to worker processes.
 
 ### Architecture
 
-```text
-[macOS Host — 127.0.0.1 only]
-  apple-gpu-hostd (Go + Metal.framework cgo)
-   ├─ Metal device discovery (chip, unified memory, recommendedMaxWorkingSetSize)
-   ├─ Claim lease & unified memory budget manager (idempotent, TTL reaping)
-   └─ ggml-rpc worker lifecycle (Metal-enabled ggml-rpc-server)
-          ▲
-          │ HTTP/JSON (Bearer token + Host allowlist) / local loopback TCP
-          ▼
-[Existing K8s / K3s Cluster (1.34+ with DRA & CDI)]
-  apple-gpu-dra-driver (DaemonSet, resource.k8s.io/v1)
-   ├─ Publishes ResourceSlice (driver: gpu.apple.com, AllowMultipleAllocations)
-   ├─ NodePrepareResources  → creates host lease + writes transient CDI spec
-   └─ NodeUnprepareResources → deletes CDI spec + releases host lease
-          │
-          ▼ (CDI injects GGML_RPC_SERVERS, APPLE_GPU_* env vars)
-  [User Pod] — llama.cpp llama-server --rpc "$GGML_RPC_SERVERS"
+```mermaid
+flowchart TB
+  subgraph k8s["Existing K8s / K3s Cluster (1.34+, DRA & CDI)"]
+    pod["User Pod (llama.cpp --rpc / OpenAI & Ollama client)"]
+    cdi["containerd CDI (injects GGML_RPC_SERVERS or OPENAI_* / OLLAMA_HOST)"]
+    dra["apple-gpu-dra-driver DaemonSet (resource.k8s.io/v1 ResourceSlice)"]
+    dra -->|"NodePrepare / NodeUnprepare"| cdi
+    cdi -->|"Injects runtime env vars"| pod
+  end
+
+  subgraph host["macOS Host (Apple Silicon, 127.0.0.1 only)"]
+    hostd["apple-gpu-hostd (LaunchAgent, Lease & Memory Budget, /metrics)"]
+    rpc["ggml-rpc-server (Metal worker per Claim)"]
+    proxy["metal-service Auth Proxy (/v1/proxy/{leaseID})"]
+    svc["Native Metal Service (Ollama / MLX, 127.0.0.1:11434)"]
+    metal["Apple Silicon Metal GPU & IOAccelerator"]
+
+    hostd -->|"Spawns / stops worker"| rpc
+    hostd -->|"Claim token verify & header strip"| proxy
+    proxy -->|"Loopback HTTP"| svc
+    rpc --> metal
+    svc --> metal
+    hostd -.->|"Device discovery & telemetry"| metal
+  end
+
+  dra <-->|"HTTP/JSON (Bearer token + Host allowlist)"| hostd
+  pod -.->|"ggml-rpc mode (loopback TCP)"| rpc
+  pod -.->|"metal-service mode (Bearer / X-API-Key)"| proxy
+```
+
+#### Request & Reclamation Lifecycle
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant K8s as K8s Scheduler / Kubelet
+  participant DRA as apple-gpu-dra-driver
+  participant Hostd as apple-gpu-hostd
+  participant CDI as containerd CDI
+  participant Pod as User Pod
+
+  K8s->>DRA: NodePrepareResources (ResourceClaim + memory request)
+  DRA->>Hostd: POST /v1/leases (Bearer admin token)
+  Hostd->>Hostd: Reserve unified memory budget & start worker or mint proxy token
+  Hostd-->>DRA: Lease (endpoint + Claim token)
+  DRA->>CDI: Write transient CDI JSON spec
+  CDI-->>Pod: Inject GGML_RPC_SERVERS or OPENAI_* / OLLAMA_HOST
+  Pod->>Hostd: Run Metal inference (ggml-rpc worker or /v1/proxy/{leaseID})
+  Note over K8s,Pod: Pod deleted
+  K8s->>DRA: NodeUnprepareResources
+  DRA->>CDI: Delete transient CDI JSON spec
+  DRA->>Hostd: DELETE /v1/leases/{leaseID}
+  Hostd->>Hostd: Stop worker / revoke Claim token & release memory budget
 ```
 
 ### Verified Apple M4 Pro Benchmark
@@ -60,7 +100,56 @@ A separate 22-second sustained 2-slot run with `Qwen2.5-3B-Instruct` Q4_K_M (2.0
 
 ## Installation
 
-### 1. Build `apple-gpu-hostd` and verify Metal detection
+### Option A: Install from GitHub Release & GHCR OCI Chart (Recommended)
+
+#### 1. Download `apple-gpu-hostd` and verify checksum
+
+```bash
+VERSION=0.1.0
+BASE_URL="https://github.com/jjang-go/apple-gpu-k8s-driver/releases/download/v${VERSION}"
+curl -fsSLO "${BASE_URL}/apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz"
+curl -fsSLO "${BASE_URL}/checksums.txt"
+shasum -a 256 -c checksums.txt
+tar -xzf "apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz"
+./apple-gpu-hostd --print-device
+```
+
+#### 2. Start `apple-gpu-hostd` or install as a `LaunchAgent`
+
+```bash
+export APPLE_GPU_ADMIN_TOKEN="$(openssl rand -hex 24)"
+./apple-gpu-hostd install --dry-run   # preview plist & Helm commands
+./apple-gpu-hostd install
+./apple-gpu-hostd status
+```
+
+> By default `apple-gpu-hostd install` creates `~/.config/apple-gpu-hostd/admin.token` (`0600`) and references `--admin-token-file` without embedding secrets in the plist. Pass `--rpc-server-bin <path>` if using `ggml-rpc` with a custom Metal-enabled `ggml-rpc-server` binary.
+
+#### 3. Create the token Secret and install the Helm OCI chart
+
+```bash
+kubectl create namespace apple-gpu-system
+kubectl create secret generic apple-gpu-hostd-token \
+  --namespace apple-gpu-system \
+  --from-file=token="$HOME/.config/apple-gpu-hostd/admin.token"
+
+helm upgrade --install apple-gpu \
+  oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver \
+  --version 0.1.0 \
+  --namespace apple-gpu-system \
+  --set hostd.endpoint=http://host.orb.internal:9443 \
+  --set hostd.existingSecretName=apple-gpu-hostd-token
+```
+
+This chart pulls `ghcr.io/jjang-go/apple-gpu-dra-driver:0.1.0` automatically (`image.tag` defaults to `Chart.yaml` `appVersion`). Verify that the GPU `ResourceSlice` is published:
+
+```bash
+kubectl get resourceslices
+```
+
+### Option B: Build from Source / Local Development
+
+#### 1. Build `apple-gpu-hostd` and verify Metal detection
 
 ```bash
 go build -o bin/apple-gpu-hostd ./cmd/apple-gpu-hostd
@@ -85,7 +174,7 @@ Example output:
 }
 ```
 
-### 2. Build standalone Metal `ggml-rpc-server` (for real LLM inference)
+#### 2. Build standalone Metal `ggml-rpc-server` (for real LLM inference)
 
 ```bash
 ./scripts/build-rpc-server.sh
@@ -93,7 +182,9 @@ Example output:
 
 This builds a static Apple Silicon Metal `ggml-rpc-server` binary at `bin/rpc-server`.
 
-### 3. Start `apple-gpu-hostd` on loopback
+#### 3. Start `apple-gpu-hostd` on loopback (or install as a `LaunchAgent`)
+
+Run in the foreground:
 
 ```bash
 export APPLE_GPU_ADMIN_TOKEN="$(openssl rand -hex 24)"
@@ -101,16 +192,27 @@ export APPLE_GPU_ADMIN_TOKEN="$(openssl rand -hex 24)"
   --listen 127.0.0.1:9443 \
   --rpc-bind-host 127.0.0.1 \
   --advertise-host host.orb.internal \
-  --rpc-server-bin ./bin/rpc-server
+  --rpc-server-bin ./bin/rpc-server \
+  --metal-service-upstream http://127.0.0.1:11434
+```
+
+Or install as a persistent macOS `LaunchAgent` (creates `~/.config/apple-gpu-hostd/admin.token` with mode `0600` and references `--admin-token-file` without embedding secrets in the plist):
+
+```bash
+./bin/apple-gpu-hostd install --dry-run   # preview plist & Helm commands
+./bin/apple-gpu-hostd install --rpc-server-bin "$(pwd)/bin/rpc-server"
+./bin/apple-gpu-hostd status
+./bin/apple-gpu-hostd uninstall
 ```
 
 > On OrbStack, `host.orb.internal` reaches macOS `127.0.0.1` directly—you do not need to bind `0.0.0.0`.
 
-### 4. Build the `apple-gpu-dra-driver` image
+#### 4. Build the `apple-gpu-dra-driver` image
 
 ```bash
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
-docker build -f deploy/docker/Dockerfile.dra-driver -t apple-gpu-dra-driver:dev .
+mkdir -p bin/linux/arm64
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/linux/arm64/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
+docker build --platform linux/arm64 -f deploy/docker/Dockerfile.dra-driver -t apple-gpu-dra-driver:dev .
 ```
 
 If using `k3d`, import the image into your cluster:
@@ -119,7 +221,7 @@ If using `k3d`, import the image into your cluster:
 k3d image import apple-gpu-dra-driver:dev -c <your-cluster-name>
 ```
 
-### 5. Create the token Secret and install the Helm chart
+#### 5. Create the token Secret and install the local Helm chart
 
 ```bash
 kubectl create namespace apple-gpu-system
@@ -129,6 +231,8 @@ kubectl create secret generic apple-gpu-hostd-token \
 
 helm upgrade --install apple-gpu ./charts/apple-gpu-k8s-driver \
   --namespace apple-gpu-system \
+  --set image.repository=apple-gpu-dra-driver \
+  --set image.tag=dev \
   --set hostd.endpoint=http://host.orb.internal:9443 \
   --set hostd.existingSecretName=apple-gpu-hostd-token
 ```
@@ -181,7 +285,15 @@ spec:
           - name: gpu
 ```
 
-See [deploy/examples/pod-llama-rpc.yaml](deploy/examples/pod-llama-rpc.yaml) for the starter manifest.
+See [deploy/examples/pod-llama-rpc.yaml](deploy/examples/pod-llama-rpc.yaml) for the `ggml-rpc` starter manifest and [deploy/examples/pod-metal-service.yaml](deploy/examples/pod-metal-service.yaml) for the `metal-service` (Ollama / OpenAI-compatible proxy) starter manifest.
+
+### Scrape Prometheus metrics
+
+```bash
+curl -sf -H "Authorization: Bearer $APPLE_GPU_ADMIN_TOKEN" http://127.0.0.1:9443/metrics
+```
+
+Exposes `apple_gpu_memory_working_set_bytes`, `apple_gpu_lease_allocated_bytes`, `apple_gpu_lease_available_bytes`, `apple_gpu_active_leases{mode}`, `apple_gpu_proxy_requests_total{status_class}`, and macOS `IOAccelerator` metrics (`apple_gpu_utilization_percent`, `apple_gpu_renderer_utilization_percent`, `apple_gpu_in_use_system_memory_bytes`, `apple_gpu_alloc_system_memory_bytes`).
 
 ### Run unit tests and isolated k3d E2E verification
 
@@ -192,26 +304,39 @@ helm lint charts/apple-gpu-k8s-driver
 ./scripts/e2e-k3d.sh
 ```
 
-`scripts/e2e-k3d.sh` creates a temporary `k3d-apple-gpu-dev` cluster using `/tmp/apple-gpu-dev.kubeconfig` (never modifying `~/.kube/config` or existing clusters), verifies `ResourceSlice` publication, CDI injection, host communication, over-budget `Pending` scheduling, automatic failover after Pod deletion, and full lease cleanup, then deletes all temporary resources.
+`scripts/e2e-k3d.sh` creates a temporary `k3d-apple-gpu-dev` cluster using `/tmp/apple-gpu-dev.kubeconfig` (never modifying `~/.kube/config` or existing clusters), verifies `ResourceSlice` publication, CDI injection, host communication, over-budget `Pending` scheduling, automatic failover after Pod deletion, full lease cleanup, and `metal-service` proxy auth / `/metrics` / token revocation, then deletes all temporary resources.
 
 ## Troubleshooting
 
 - **`host.k3d.internal` returns `connection refused` on OrbStack**: On OrbStack, `host.k3d.internal` points to the Linux VM bridge gateway rather than macOS. Use `host.orb.internal` instead (`DefaultEndpointCandidates` already probes `host.orb.internal` first).
 - **CDI environment variables are missing inside the Pod**: Ensure containerd v3 loads [deploy/k3d/10-cdi.toml](deploy/k3d/10-cdi.toml) under `/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/10-cdi.toml` with `enable_cdi = true`.
 - **Official `ghcr.io/ggml-org/llama.cpp:server` ignores `--rpc`**: Upstream minimal `:server` images do not always compile `GGML_RPC=ON`. Build matching `llama-server` and `ggml-rpc-server` binaries from the same `llama.cpp` commit with `-DGGML_RPC=ON`.
-- **Can I run Ollama inside a Linux Pod with `ggml-rpc`?** No. Official Ollama releases do not expose an RPC backend flag, so Linux Pods running Ollama fall back to CPU. Running Ollama/MLX natively on macOS Metal via a host `metal-service` proxy is planned for Phase 4.
+- **Can I run Ollama with Apple Metal?** Not directly inside a Linux Pod via `ggml-rpc`, because official Ollama does not expose an RPC backend flag. Instead, run Ollama natively on macOS (`127.0.0.1:11434`) and deploy Pods with `mode: metal-service` ([deploy/examples/pod-metal-service.yaml](deploy/examples/pod-metal-service.yaml)).
 - **Security notes**:
-  - `apple-gpu-hostd` binds to loopback (`127.0.0.1`) by default and rejects non-loopback addresses unless both `--allow-non-loopback` and `APPLE_GPU_ADMIN_TOKEN` are supplied.
-  - `ggml-rpc` has no per-packet token authentication upstream, so it relies on local loopback isolation. `APPLE_GPU_TOKEN` is reserved for the Phase 4 `metal-service` authenticated HTTP proxy.
-  - Prefer `APPLE_GPU_ADMIN_TOKEN` (env var) and `hostd.existingSecretName` over CLI flags or `--set hostd.adminToken`.
+  - `apple-gpu-hostd` binds to loopback (`127.0.0.1`) and allows only loopback `metal-service` upstreams by default; non-loopback targets require both `--allow-non-loopback` and `APPLE_GPU_ADMIN_TOKEN`.
+  - `metal-service` proxy requests require a valid, non-expired per-Claim token (`Authorization: Bearer` or `X-API-Key`), strip client auth headers before forwarding upstream, and revoke immediately when the Pod/lease is deleted.
+  - `ggml-rpc` has no per-packet token authentication upstream, so it relies on local loopback isolation.
+  - Prefer `APPLE_GPU_ADMIN_TOKEN` / `APPLE_GPU_ADMIN_TOKEN_FILE` and `hostd.existingSecretName` over CLI flags or `--set hostd.adminToken`.
+
+## Release Process
+
+1. Update both `version` and `appVersion` in [charts/apple-gpu-k8s-driver/Chart.yaml](charts/apple-gpu-k8s-driver/Chart.yaml) to match the target SemVer (e.g., `0.1.0`).
+2. Push a matching Git tag (e.g., `git tag v0.1.0 && git push origin v0.1.0`).
+3. [.github/workflows/release.yml](.github/workflows/release.yml) validates the tag and chart, then publishes:
+   - Multi-arch DRA image: `ghcr.io/jjang-go/apple-gpu-dra-driver:<version>` (`linux/arm64`, `linux/amd64`)
+   - Helm OCI chart: `oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver:<version>`
+   - GitHub Release macOS binary: `apple-gpu-hostd_<version>_darwin_arm64.tar.gz` and `checksums.txt`
+
+> Newly created GHCR packages default to **Private**. After the first release push, switch package visibility to **Public** once in GitHub Packages settings to allow unauthenticated `helm install` and image pulls.
 
 ## Additional Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — module map, invariants, and layer boundaries
 - [docs/specs/mvp.md](docs/specs/mvp.md) — Phase 1 `apple-gpu-hostd` specification
 - [docs/specs/dra-driver.md](docs/specs/dra-driver.md) — Phase 2/3 DRA driver & k3d E2E specification
+- [docs/specs/phase4.md](docs/specs/phase4.md) — Phase 4 `metal-service`, `LaunchAgent` & `/metrics` specification
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — third-party notices
 
 ## License
 
-Project license is not yet selected (TBD). Third-party notices are recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Licensed under the [Apache License 2.0](LICENSE). Third-party notices are recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
