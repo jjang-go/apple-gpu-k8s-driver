@@ -6,10 +6,14 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/api"
 	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/lease"
+	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/metal"
 )
 
 const maxRequestBodyBytes = 64 * 1024
@@ -25,18 +29,27 @@ var defaultAllowedHosts = []string{
 
 // Config는 호스트 데몬 HTTP 서버 설정이다.
 type Config struct {
-	AdminToken   string
-	AllowedHosts []string
-	AllowAnyHost bool
+	AdminToken           string
+	AllowedHosts         []string
+	AllowAnyHost         bool
+	MetalServiceUpstream *url.URL
+	TelemetryProvider    metal.TelemetryProvider
 }
 
-// Server는 lease.Manager를 HTTP/JSON API로 노출한다.
+// Server는 lease.Manager를 HTTP/JSON API, 인증 리버스 프록시, Prometheus /metrics로 노출한다.
 type Server struct {
-	manager      *lease.Manager
-	adminToken   string
-	allowAnyHost bool
-	allowedHosts map[string]struct{}
-	mux          *http.ServeMux
+	manager           *lease.Manager
+	adminToken        string
+	allowAnyHost      bool
+	allowedHosts      map[string]struct{}
+	telemetryProvider metal.TelemetryProvider
+	proxyUpstream     *url.URL
+	reverseProxy      *httputil.ReverseProxy
+	mux               *http.ServeMux
+
+	proxy2xx atomic.Uint64
+	proxy4xx atomic.Uint64
+	proxy5xx atomic.Uint64
 }
 
 // NewServer는 라우팅이 설정된 Server를 반환한다.
@@ -51,17 +64,45 @@ func NewServer(manager *lease.Manager, cfg Config) *Server {
 		}
 	}
 	s := &Server{
-		manager:      manager,
-		adminToken:   cfg.AdminToken,
-		allowAnyHost: cfg.AllowAnyHost,
-		allowedHosts: allowed,
-		mux:          http.NewServeMux(),
+		manager:           manager,
+		adminToken:        cfg.AdminToken,
+		allowAnyHost:      cfg.AllowAnyHost,
+		allowedHosts:      allowed,
+		telemetryProvider: cfg.TelemetryProvider,
+		mux:               http.NewServeMux(),
 	}
+	if cfg.MetalServiceUpstream != nil {
+		cp := *cfg.MetalServiceUpstream
+		s.proxyUpstream = &cp
+		s.reverseProxy = &httputil.ReverseProxy{
+			FlushInterval: -1,
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				targetPath, _ := pr.In.Context().Value(proxyPathKey{}).(string)
+				if targetPath == "" {
+					targetPath = "/"
+				}
+				pr.SetURL(s.proxyUpstream)
+				pr.Out.URL.Path = joinProxyPath(s.proxyUpstream.Path, targetPath)
+				pr.Out.URL.RawPath = ""
+				pr.Out.Host = s.proxyUpstream.Host
+				// Claim 토큰이 업스트림(Ollama/MLX)으로 유출되지 않도록 제거한다.
+				pr.Out.Header.Del("Authorization")
+				pr.Out.Header.Del("X-API-Key")
+			},
+			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+				writeError(w, http.StatusBadGateway, "upstream_error", err.Error())
+			},
+		}
+	}
+
 	s.mux.HandleFunc("GET /v1/healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /v1/device", s.withAuth(s.handleGetDevice))
 	s.mux.HandleFunc("GET /v1/leases", s.withAuth(s.handleListLeases))
 	s.mux.HandleFunc("POST /v1/leases", s.withAuth(s.handleCreateLease))
 	s.mux.HandleFunc("DELETE /v1/leases/{claimUID}", s.withAuth(s.handleDeleteLease))
+	s.mux.HandleFunc("GET /metrics", s.withAuth(s.handleMetrics))
+	s.mux.HandleFunc("/v1/proxy/{leaseID}", s.handleProxy)
+	s.mux.HandleFunc("/v1/proxy/{leaseID}/{rest...}", s.handleProxy)
 	return s
 }
 
