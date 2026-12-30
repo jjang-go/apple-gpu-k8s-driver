@@ -21,24 +21,59 @@ Standard local Kubernetes environments on macOS (OrbStack, k3d, Docker Desktop, 
 
 ### Architecture
 
-```text
-[macOS Host — 127.0.0.1 only]
-  apple-gpu-hostd (Go + Metal.framework cgo, LaunchAgent)
-   ├─ Metal device discovery & IOAccelerator telemetry (/metrics)
-   ├─ Claim lease & unified memory budget manager (idempotent, TTL reaping)
-   ├─ ggml-rpc worker lifecycle (Metal-enabled ggml-rpc-server)
-   └─ metal-service auth proxy (/v1/proxy/{leaseID} → Ollama/MLX 127.0.0.1:11434)
-          ▲
-          │ HTTP/JSON (Bearer token + Host allowlist) / local loopback TCP
-          ▼
-[Existing K8s / K3s Cluster (1.34+ with DRA & CDI)]
-  apple-gpu-dra-driver (DaemonSet, resource.k8s.io/v1)
-   ├─ Publishes ResourceSlice (driver: gpu.apple.com, AllowMultipleAllocations)
-   ├─ NodePrepareResources  → creates host lease + writes transient CDI spec
-   └─ NodeUnprepareResources → deletes CDI spec + releases host lease / revokes token
-          │
-          ▼ (CDI injects GGML_RPC_SERVERS or OPENAI_BASE_URL / OPENAI_API_KEY / OLLAMA_HOST)
-  [User Pod] — llama.cpp (--rpc) or OpenAI/Ollama client (metal-service)
+```mermaid
+flowchart TB
+  subgraph k8s["Existing K8s / K3s Cluster (1.34+, DRA & CDI)"]
+    pod["User Pod (llama.cpp --rpc / OpenAI & Ollama client)"]
+    cdi["containerd CDI (injects GGML_RPC_SERVERS or OPENAI_* / OLLAMA_HOST)"]
+    dra["apple-gpu-dra-driver DaemonSet (resource.k8s.io/v1 ResourceSlice)"]
+    dra -->|"NodePrepare / NodeUnprepare"| cdi
+    cdi -->|"Injects runtime env vars"| pod
+  end
+
+  subgraph host["macOS Host (Apple Silicon, 127.0.0.1 only)"]
+    hostd["apple-gpu-hostd (LaunchAgent, Lease & Memory Budget, /metrics)"]
+    rpc["ggml-rpc-server (Metal worker per Claim)"]
+    proxy["metal-service Auth Proxy (/v1/proxy/{leaseID})"]
+    svc["Native Metal Service (Ollama / MLX, 127.0.0.1:11434)"]
+    metal["Apple Silicon Metal GPU & IOAccelerator"]
+
+    hostd -->|"Spawns / stops worker"| rpc
+    hostd -->|"Claim token verify & header strip"| proxy
+    proxy -->|"Loopback HTTP"| svc
+    rpc --> metal
+    svc --> metal
+    hostd -.->|"Device discovery & telemetry"| metal
+  end
+
+  dra <-->|"HTTP/JSON (Bearer token + Host allowlist)"| hostd
+  pod -.->|"ggml-rpc mode (loopback TCP)"| rpc
+  pod -.->|"metal-service mode (Bearer / X-API-Key)"| proxy
+```
+
+#### Request & Reclamation Lifecycle
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant K8s as K8s Scheduler / Kubelet
+  participant DRA as apple-gpu-dra-driver
+  participant Hostd as apple-gpu-hostd
+  participant CDI as containerd CDI
+  participant Pod as User Pod
+
+  K8s->>DRA: NodePrepareResources (ResourceClaim + memory request)
+  DRA->>Hostd: POST /v1/leases (Bearer admin token)
+  Hostd->>Hostd: Reserve unified memory budget & start worker or mint proxy token
+  Hostd-->>DRA: Lease (endpoint + Claim token)
+  DRA->>CDI: Write transient CDI JSON spec
+  CDI-->>Pod: Inject GGML_RPC_SERVERS or OPENAI_* / OLLAMA_HOST
+  Pod->>Hostd: Run Metal inference (ggml-rpc worker or /v1/proxy/{leaseID})
+  Note over K8s,Pod: Pod deleted
+  K8s->>DRA: NodeUnprepareResources
+  DRA->>CDI: Delete transient CDI JSON spec
+  DRA->>Hostd: DELETE /v1/leases/{leaseID}
+  Hostd->>Hostd: Stop worker / revoke Claim token & release memory budget
 ```
 
 ### Verified Apple M4 Pro Benchmark

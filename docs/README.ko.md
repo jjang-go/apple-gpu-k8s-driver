@@ -21,24 +21,59 @@ macOS의 로컬 Kubernetes 환경(OrbStack, k3d, Docker Desktop, `apple/containe
 
 ### 아키텍처
 
-```text
-[macOS 호스트 — 127.0.0.1 전용]
-  apple-gpu-hostd (Go + Metal.framework cgo, LaunchAgent)
-   ├─ Metal 디바이스 탐색 및 IOAccelerator 텔레메트리 (/metrics)
-   ├─ Claim 리스 & 통합 메모리 예산 관리 (멱등성, TTL 만료 회수)
-   ├─ ggml-rpc 워커 수명주기 관리 (Metal 활성화 ggml-rpc-server)
-   └─ metal-service 인증 프록시 (/v1/proxy/{leaseID} → Ollama/MLX 127.0.0.1:11434)
-          ▲
-          │ HTTP/JSON (Bearer 토큰 + Host 허용 목록) / 로컬 루프백 TCP
-          ▼
-[기존 K8s / K3s 클러스터 (1.34+, DRA & CDI 활성화)]
-  apple-gpu-dra-driver (DaemonSet, resource.k8s.io/v1)
-   ├─ ResourceSlice 게시 (driver: gpu.apple.com, AllowMultipleAllocations)
-   ├─ NodePrepareResources  → 호스트 리스 생성 + 임시 CDI 스펙 작성
-   └─ NodeUnprepareResources → CDI 스펙 삭제 + 호스트 리스 해제 / 토큰 폐기
-          │
-          ▼ (CDI가 GGML_RPC_SERVERS 또는 OPENAI_BASE_URL / OPENAI_API_KEY / OLLAMA_HOST 주입)
-  [사용자 Pod] — llama.cpp (--rpc) 또는 OpenAI/Ollama 클라이언트 (metal-service)
+```mermaid
+flowchart TB
+  subgraph k8s["기존 K8s / K3s 클러스터 (1.34+, DRA & CDI)"]
+    pod["사용자 Pod (llama.cpp --rpc / OpenAI·Ollama 클라이언트)"]
+    cdi["containerd CDI (GGML_RPC_SERVERS 또는 OPENAI_* / OLLAMA_HOST 주입)"]
+    dra["apple-gpu-dra-driver DaemonSet (resource.k8s.io/v1 ResourceSlice)"]
+    dra -->|"NodePrepare / NodeUnprepare"| cdi
+    cdi -->|"런타임 환경변수 주입"| pod
+  end
+
+  subgraph host["macOS 호스트 (Apple Silicon, 127.0.0.1 전용)"]
+    hostd["apple-gpu-hostd (LaunchAgent, 리스·메모리 예산, /metrics)"]
+    rpc["ggml-rpc-server (Claim별 Metal 워커)"]
+    proxy["metal-service 인증 프록시 (/v1/proxy/{leaseID})"]
+    svc["호스트 네이티브 Metal 서비스 (Ollama / MLX, 127.0.0.1:11434)"]
+    metal["Apple Silicon Metal GPU & IOAccelerator"]
+
+    hostd -->|"워커 기동·종료"| rpc
+    hostd -->|"Claim 토큰 검증·인증 헤더 제거"| proxy
+    proxy -->|"루프백 HTTP"| svc
+    rpc --> metal
+    svc --> metal
+    hostd -.->|"디바이스 탐색·텔레메트리"| metal
+  end
+
+  dra <-->|"HTTP/JSON (Bearer 토큰 + Host 허용 목록)"| hostd
+  pod -.->|"ggml-rpc 모드 (루프백 TCP)"| rpc
+  pod -.->|"metal-service 모드 (Bearer / X-API-Key)"| proxy
+```
+
+#### 요청 및 회수 수명주기
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant K8s as K8s 스케줄러 / Kubelet
+  participant DRA as apple-gpu-dra-driver
+  participant Hostd as apple-gpu-hostd
+  participant CDI as containerd CDI
+  participant Pod as 사용자 Pod
+
+  K8s->>DRA: NodePrepareResources (ResourceClaim + 메모리 요청)
+  DRA->>Hostd: POST /v1/leases (Bearer 관리 토큰)
+  Hostd->>Hostd: 통합 메모리 예산 예약 및 워커 기동 또는 프록시 토큰 발급
+  Hostd-->>DRA: 리스 응답 (엔드포인트 + Claim 토큰)
+  DRA->>CDI: 임시 CDI JSON 스펙 작성
+  CDI-->>Pod: GGML_RPC_SERVERS 또는 OPENAI_* / OLLAMA_HOST 주입
+  Pod->>Hostd: Metal GPU 추론 실행 (ggml-rpc 워커 또는 /v1/proxy/{leaseID})
+  Note over K8s,Pod: Pod 삭제
+  K8s->>DRA: NodeUnprepareResources
+  DRA->>CDI: 임시 CDI JSON 스펙 삭제
+  DRA->>Hostd: DELETE /v1/leases/{leaseID}
+  Hostd->>Hostd: 워커 종료 / Claim 토큰 즉시 폐기 및 메모리 예산 반환
 ```
 
 ### Apple M4 Pro 실측 벤치마크
