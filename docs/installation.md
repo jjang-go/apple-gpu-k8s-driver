@@ -9,7 +9,7 @@ For the 2-line Homebrew quickstart (`brew install jjang-go/tap/apple-gpu-hostd` 
 ### 1. Download `apple-gpu-hostd` and verify checksum
 
 ```bash
-VERSION=0.2.0
+VERSION=0.3.0
 BASE_URL="https://github.com/jjang-go/apple-gpu-k8s-driver/releases/download/v${VERSION}"
 curl -fsSLO "${BASE_URL}/apple-gpu-hostd_${VERSION}_darwin_arm64.tar.gz"
 curl -fsSLO "${BASE_URL}/checksums.txt"
@@ -41,13 +41,13 @@ kubectl create secret generic apple-gpu-hostd-token \
 
 helm upgrade --install apple-gpu \
   oci://ghcr.io/jjang-go/charts/apple-gpu-k8s-driver \
-  --version 0.2.0 \
+  --version 0.3.0 \
   --namespace apple-gpu-system \
   --set hostd.endpoint=http://host.orb.internal:9443 \
   --set hostd.existingSecretName=apple-gpu-hostd-token
 ```
 
-The chart pulls `ghcr.io/jjang-go/apple-gpu-dra-driver:0.2.0` automatically (`image.tag` defaults to `Chart.yaml` `appVersion`). Verify that the GPU `ResourceSlice` is published:
+The chart pulls `ghcr.io/jjang-go/apple-gpu-dra-driver:0.3.0` automatically (`image.tag` defaults to `Chart.yaml` `appVersion`). Verify that the GPU `ResourceSlice` is published:
 
 ```bash
 kubectl get resourceslices
