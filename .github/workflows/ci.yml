@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: azure/setup-helm@v5
+
+      - name: Go 정적 검사 및 테스트
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: DRA 드라이버 크로스 컴파일 확인
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /tmp/apple-gpu-dra-driver-arm64 ./cmd/apple-gpu-dra-driver
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/apple-gpu-dra-driver-amd64 ./cmd/apple-gpu-dra-driver
+
+      - name: Helm 차트 린트 및 템플릿 확인
+        run: |
+          helm lint charts/apple-gpu-k8s-driver
+          helm template apple-gpu charts/apple-gpu-k8s-driver >/dev/null
+
+      - name: 셸 스크립트 및 워크플로 YAML 문법 확인
+        run: |
+          bash -n scripts/*.sh
+          ruby -ryaml -e 'Dir[".github/workflows/*.yml"].each { |f| YAML.load_file(f) }'
