@@ -25,27 +25,32 @@ var defaultAllowedHosts = []string{
 	"host.orb.internal",
 	"host.docker.internal",
 	"host.k3d.internal",
+	"host.lima.internal",
 }
 
 // Config는 호스트 데몬 HTTP 서버 설정이다.
 type Config struct {
-	AdminToken           string
-	AllowedHosts         []string
-	AllowAnyHost         bool
-	MetalServiceUpstream *url.URL
-	TelemetryProvider    metal.TelemetryProvider
+	AdminToken             string
+	AllowedHosts           []string
+	AllowAnyHost           bool
+	AllowUnauthenticated   bool
+	MetalServiceUpstream   *url.URL
+	MetalServiceAllowAdmin bool
+	TelemetryProvider      metal.TelemetryProvider
 }
 
 // Server는 lease.Manager를 HTTP/JSON API, 인증 리버스 프록시, Prometheus /metrics로 노출한다.
 type Server struct {
-	manager           *lease.Manager
-	adminToken        string
-	allowAnyHost      bool
-	allowedHosts      map[string]struct{}
-	telemetryProvider metal.TelemetryProvider
-	proxyUpstream     *url.URL
-	reverseProxy      *httputil.ReverseProxy
-	mux               *http.ServeMux
+	manager                *lease.Manager
+	adminToken             string
+	allowAnyHost           bool
+	allowUnauthenticated   bool
+	metalServiceAllowAdmin bool
+	allowedHosts           map[string]struct{}
+	telemetryProvider      metal.TelemetryProvider
+	proxyUpstream          *url.URL
+	reverseProxy           *httputil.ReverseProxy
+	mux                    *http.ServeMux
 
 	proxy2xx atomic.Uint64
 	proxy4xx atomic.Uint64
@@ -64,12 +69,14 @@ func NewServer(manager *lease.Manager, cfg Config) *Server {
 		}
 	}
 	s := &Server{
-		manager:           manager,
-		adminToken:        cfg.AdminToken,
-		allowAnyHost:      cfg.AllowAnyHost,
-		allowedHosts:      allowed,
-		telemetryProvider: cfg.TelemetryProvider,
-		mux:               http.NewServeMux(),
+		manager:                manager,
+		adminToken:             cfg.AdminToken,
+		allowAnyHost:           cfg.AllowAnyHost,
+		allowUnauthenticated:   cfg.AllowUnauthenticated,
+		metalServiceAllowAdmin: cfg.MetalServiceAllowAdmin,
+		allowedHosts:           allowed,
+		telemetryProvider:      cfg.TelemetryProvider,
+		mux:                    http.NewServeMux(),
 	}
 	if cfg.MetalServiceUpstream != nil {
 		cp := *cfg.MetalServiceUpstream
@@ -85,9 +92,10 @@ func NewServer(manager *lease.Manager, cfg Config) *Server {
 				pr.Out.URL.Path = joinProxyPath(s.proxyUpstream.Path, targetPath)
 				pr.Out.URL.RawPath = ""
 				pr.Out.Host = s.proxyUpstream.Host
-				// Claim 토큰이 업스트림(Ollama/MLX)으로 유출되지 않도록 제거한다.
+				// Claim 토큰이 업스트림(Ollama/MLX)으로 유출되지 않도록 제거하고 프로토콜 업그레이드를 차단한다.
 				pr.Out.Header.Del("Authorization")
 				pr.Out.Header.Del("X-API-Key")
+				pr.Out.Header.Del("Upgrade")
 			},
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 				writeError(w, http.StatusBadGateway, "upstream_error", err.Error())
@@ -131,12 +139,18 @@ func extractHostname(rawHost string) string {
 
 func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.adminToken != "" {
-			got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(s.adminToken)) != 1 {
+		if s.adminToken == "" {
+			if !s.allowUnauthenticated {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "유효한 관리 토큰이 필요합니다")
 				return
 			}
+			next(w, r)
+			return
+		}
+		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(s.adminToken)) != 1 {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "유효한 관리 토큰이 필요합니다")
+			return
 		}
 		next(w, r)
 	}

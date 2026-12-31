@@ -94,6 +94,9 @@ helm lint charts/apple-gpu-k8s-driver
 ## 보안 참고
 
 - `apple-gpu-hostd`는 기본적으로 루프백(`127.0.0.1`) 바인딩과 루프백 `metal-service` 업스트림만 허용하며, 비-루프백 대상은 `--allow-non-loopback`과 `APPLE_GPU_ADMIN_TOKEN`을 함께 지정해야 합니다.
-- `metal-service` 프록시 요청은 만료되지 않은 유효한 Claim 전용 토큰(`Authorization: Bearer` 또는 `X-API-Key`)이 필수이며, 업스트림 전달 전 인증 헤더를 제거하고 Pod/리스 삭제 시 즉시 폐기합니다.
-- `ggml-rpc` 프로토콜은 업스트림 특성상 패킷 단위 토큰 인증이 없어 로컬 루프백 신뢰 경계를 전제로 합니다.
+- 루프백에서도 관리 토큰이 필수이며 빈 `--admin-token-file`은 거부됩니다. `--allow-unauthenticated`는 로컬 테스트에서만 사용하세요.
+- `metal-service` 프록시 요청은 만료되지 않은 유효한 Claim 전용 토큰(`Authorization: Bearer` 또는 `X-API-Key`)이 필수이며, 업스트림 전달 전 인증 헤더를 제거하고 Pod/리스 삭제 시 즉시 폐기합니다(진행 중인 스트림도 함께 취소).
+- `metal-service` 프록시는 추론 경로(예: `POST /v1/chat/completions`, `POST /api/generate`, `GET /api/tags`)만 전달하고 HTTP `Upgrade`는 거부합니다. `/api/pull`, `/api/delete` 같은 모델 관리 경로는 `--metal-service-allow-admin`을 지정해야 합니다.
+- `ggml-rpc` 프로토콜은 업스트림 특성상 패킷 단위 토큰 인증이 없어 로컬 루프백 신뢰 경계를 전제로 합니다. 비-루프백 바인딩에는 `--allow-non-loopback`과 `--allow-insecure-rpc-non-loopback`이 모두 필요합니다.
+- `ResourceClaim`은 `DeviceClass`가 고정한 `mode`를 덮어쓸 수 없습니다.
 - CLI 플래그나 `--set hostd.adminToken` 대신 `APPLE_GPU_ADMIN_TOKEN` / `APPLE_GPU_ADMIN_TOKEN_FILE` 및 `hostd.existingSecretName` 사용을 권장합니다.

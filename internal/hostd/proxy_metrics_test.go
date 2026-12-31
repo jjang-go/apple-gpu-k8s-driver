@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jjang-go/apple-gpu-k8s-driver/internal/api"
 	"github.com/jjang-go/apple-gpu-k8s-driver/internal/backend"
@@ -187,5 +188,160 @@ func TestProxyAuthHeaderStrippingAndRevocation(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("폐기된 토큰이 거부되지 않았습니다: got %d want 401", res.StatusCode)
+	}
+}
+
+func TestProxyAdminRouteAllowlistUpgradeAndStreamCancel(t *testing.T) {
+	const adminToken = "admin-secret"
+
+	streamStarted := make(chan struct{}, 1)
+	streamCanceled := make(chan struct{}, 1)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/generate" {
+			streamStarted <- struct{}{}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"part":1}` + "\n"))
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			<-r.Context().Done()
+			streamCanceled <- struct{}{}
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer upstream.Close()
+
+	msBackend, err := backend.NewMetalServiceBackend(backend.MetalServiceConfig{
+		UpstreamURL:      upstream.URL,
+		AdvertiseBaseURL: "http://127.0.0.1:9443",
+	})
+	if err != nil {
+		t.Fatalf("NewMetalServiceBackend 실패: %v", err)
+	}
+	provider := metal.FakeProvider{
+		Info: metal.Info{
+			Name:                          "Apple M4 Pro",
+			HasUnifiedMemory:              true,
+			RecommendedMaxWorkingSetBytes: 8192 * 1024 * 1024,
+		},
+	}
+
+	newSrv := func(allowAdmin bool) (*httptest.Server, api.Lease) {
+		t.Helper()
+		mgr, err := lease.NewManager(provider, []backend.Backend{stubBackend{}, msBackend}, lease.Config{})
+		if err != nil {
+			t.Fatalf("NewManager 실패: %v", err)
+		}
+		srv := NewServer(mgr, Config{
+			AdminToken:             adminToken,
+			MetalServiceUpstream:   msBackend.Upstream(),
+			MetalServiceAllowAdmin: allowAdmin,
+		})
+		ts := httptest.NewServer(srv.Handler())
+		t.Cleanup(ts.Close)
+
+		bodyBytes, _ := json.Marshal(api.CreateLeaseRequest{
+			ClaimUID:  "claim-sec-1",
+			Mode:      api.ModeMetalService,
+			MemoryMiB: 1024,
+		})
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/leases", bytes.NewReader(bodyBytes))
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("리스 생성 실패: %v", err)
+		}
+		var l api.Lease
+		if err := json.NewDecoder(resp.Body).Decode(&l); err != nil {
+			resp.Body.Close()
+			t.Fatalf("리스 디코딩 실패: %v", err)
+		}
+		resp.Body.Close()
+		return ts, l
+	}
+
+	// 1) 기본 모드: 관리 API(DELETE /api/delete, POST /api/pull)와 Upgrade 헤더 거부
+	ts, l := newSrv(false)
+	for _, tc := range []struct {
+		method string
+		path   string
+		header map[string]string
+	}{
+		{http.MethodDelete, "/api/delete", nil},
+		{http.MethodPost, "/api/pull", nil},
+		{http.MethodPost, "/v1/chat/completions", map[string]string{"Upgrade": "websocket"}},
+	} {
+		r, _ := http.NewRequest(tc.method, ts.URL+"/v1/proxy/"+l.LeaseID+tc.path, strings.NewReader(`{}`))
+		r.Header.Set("Authorization", "Bearer "+l.Token)
+		for k, v := range tc.header {
+			r.Header.Set(k, v)
+		}
+		res, err := ts.Client().Do(r)
+		if err != nil {
+			t.Fatalf("요청 실패(%s %s): %v", tc.method, tc.path, err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("차단 기대(%s %s): got %d want 403", tc.method, tc.path, res.StatusCode)
+		}
+	}
+
+	// 2) 스트리밍 도중 리스 삭제 -> 업스트림 컨텍스트 즉시 취소
+	streamDone := make(chan struct{})
+	go func() {
+		defer close(streamDone)
+		r, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/proxy/"+l.LeaseID+"/api/generate", strings.NewReader(`{"stream":true}`))
+		r.Header.Set("Authorization", "Bearer "+l.Token)
+		res, err := ts.Client().Do(r)
+		if err == nil {
+			_, _ = io.ReadAll(res.Body)
+			res.Body.Close()
+		}
+	}()
+
+	select {
+	case <-streamStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("스트리밍 요청이 시작되지 않았습니다")
+	}
+
+	delReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/v1/leases/claim-sec-1", nil)
+	delReq.Header.Set("Authorization", "Bearer "+adminToken)
+	delRes, err := ts.Client().Do(delReq)
+	if err != nil {
+		t.Fatalf("리스 삭제 실패: %v", err)
+	}
+	delRes.Body.Close()
+
+	select {
+	case <-streamCanceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("리스 삭제 후 업스트림 스트림 컨텍스트가 취소되지 않았습니다")
+	}
+	<-streamDone
+
+	// 3) MetalServiceAllowAdmin=true 시 관리 경로 통과
+	tsAdmin, lAdmin := newSrv(true)
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodDelete, "/api/delete"},
+		{http.MethodPost, "/api/pull"},
+	} {
+		r, _ := http.NewRequest(tc.method, tsAdmin.URL+"/v1/proxy/"+lAdmin.LeaseID+tc.path, strings.NewReader(`{}`))
+		r.Header.Set("Authorization", "Bearer "+lAdmin.Token)
+		res, err := tsAdmin.Client().Do(r)
+		if err != nil {
+			t.Fatalf("관리 허용 요청 실패(%s %s): %v", tc.method, tc.path, err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("관리 허용 기대(%s %s): got %d want 200", tc.method, tc.path, res.StatusCode)
+		}
 	}
 }

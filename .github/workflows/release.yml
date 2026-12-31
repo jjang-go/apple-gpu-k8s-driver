@@ -9,6 +9,7 @@ permissions: {}
 
 env:
   LLAMA_CPP_REF: v1.2.0
+  LLAMA_CPP_COMMIT: 7b923e60af99239b876f33c192b736623ab573cf
 
 jobs:
   validate:
@@ -167,7 +168,7 @@ jobs:
           file: deploy/docker/Dockerfile.llama-server-rpc
           platforms: linux/arm64
           build-args: |
-            LLAMA_CPP_REF=${{ env.LLAMA_CPP_REF }}
+            LLAMA_CPP_COMMIT=${{ env.LLAMA_CPP_COMMIT }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -189,14 +190,14 @@ jobs:
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           COMMIT_SHA: ${{ github.sha }}
-          LLAMA_CPP_REF: ${{ env.LLAMA_CPP_REF }}
+          LLAMA_CPP_COMMIT: ${{ env.LLAMA_CPP_COMMIT }}
         run: |
           set -euo pipefail
           SHORT_SHA="${COMMIT_SHA:0:7}"
           LDFLAGS="-s -w -X main.version=v${VERSION} -X main.commit=${SHORT_SHA}"
           mkdir -p dist
           CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="$LDFLAGS" -o dist/apple-gpu-hostd ./cmd/apple-gpu-hostd
-          OUT_BIN=dist/rpc-server LLAMA_CPP_REF="$LLAMA_CPP_REF" ./scripts/build-rpc-server.sh
+          OUT_BIN=dist/rpc-server LLAMA_CPP_COMMIT="$LLAMA_CPP_COMMIT" ./scripts/build-rpc-server.sh
           file dist/apple-gpu-hostd | grep -q "arm64"
           otool -L dist/apple-gpu-hostd | grep -q "Metal.framework"
           file dist/rpc-server | grep -q "arm64"
