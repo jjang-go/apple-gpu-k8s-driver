@@ -30,5 +30,5 @@
 - `HOMEBREW_TAP_TOKEN`이 없으면 워크플로는 Formula 갱신 스텝을 안전하게 건너뜁니다.
 - 수동으로 Formula를 생성할 때:
   ```bash
-  ./scripts/render-homebrew-formula.sh <version> <sha256> jjang-go > Formula/apple-gpu-hostd.rb
+  ./scripts/render-homebrew-formula.sh <version> <sha256> jjang-go > ../homebrew-tap/Formula/apple-gpu-hostd.rb
   ```

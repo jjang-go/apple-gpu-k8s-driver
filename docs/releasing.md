@@ -30,5 +30,5 @@ Newly created GHCR packages default to **Private**. After the first release push
 - If `HOMEBREW_TAP_TOKEN` is unset, the workflow skips the Formula update step cleanly.
 - To render a Formula manually:
   ```bash
-  ./scripts/render-homebrew-formula.sh <version> <sha256> jjang-go > Formula/apple-gpu-hostd.rb
+  ./scripts/render-homebrew-formula.sh <version> <sha256> jjang-go > ../homebrew-tap/Formula/apple-gpu-hostd.rb
   ```
