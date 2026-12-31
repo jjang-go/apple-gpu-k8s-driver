@@ -15,12 +15,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/backend"
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/hostd"
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/launchd"
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/lease"
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/metal"
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/setup"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/backend"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/hostd"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/launchd"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/lease"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/metal"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/setup"
 )
 
 func main() {

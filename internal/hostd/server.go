@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/api"
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/lease"
-	"github.com/apple-gpu-k8s-driver/apple-gpu-k8s-driver/internal/metal"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/api"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/lease"
+	"github.com/jjang-go/apple-gpu-k8s-driver/internal/metal"
 )
 
 const maxRequestBodyBytes = 64 * 1024
