@@ -38,6 +38,9 @@ func main() {
 		case "setup":
 			runSetup(os.Args[2:])
 			return
+		case "teardown":
+			runTeardown(os.Args[2:])
+			return
 		case "doctor":
 			runDoctor(os.Args[2:])
 			return
@@ -225,6 +228,34 @@ func runSetup(args []string) {
 	out, err := setup.Run(context.Background(), opts, nil)
 	if err != nil {
 		log.Fatalf("원커맨드 설치 실패: %v", err)
+	}
+	fmt.Print(out)
+}
+
+func runTeardown(args []string) {
+	opts, err := setup.DefaultTeardownOptions("")
+	if err != nil {
+		log.Fatalf("기본 teardown 설정 실패: %v", err)
+	}
+
+	fs := flag.NewFlagSet("teardown", flag.ExitOnError)
+	fs.StringVar(&opts.Launchd.PlistPath, "plist-path", opts.Launchd.PlistPath, "LaunchAgent plist 경로")
+	fs.StringVar(&opts.Launchd.TokenFile, "admin-token-file", opts.Launchd.TokenFile, "관리 토큰 파일 경로")
+	fs.StringVar(&opts.Kubeconfig, "kubeconfig", "", "kubectl/helm kubeconfig 경로")
+	fs.StringVar(&opts.Context, "context", "", "kubectl/helm 컨텍스트 이름")
+	fs.StringVar(&opts.Namespace, "namespace", opts.Namespace, "DRA 드라이버 네임스페이스")
+	fs.StringVar(&opts.ReleaseName, "release-name", opts.ReleaseName, "Helm 릴리스 이름")
+	fs.StringVar(&opts.SecretName, "secret-name", opts.SecretName, "hostd 토큰 Secret 이름")
+	fs.BoolVar(&opts.SkipK8s, "skip-k8s", false, "Kubernetes/Helm 제거 건너뛰기")
+	fs.BoolVar(&opts.SkipLaunchd, "skip-launchd", false, "LaunchAgent 제거 건너뛰기")
+	fs.BoolVar(&opts.DeleteNamespace, "delete-namespace", false, "네임스페이스까지 함께 삭제")
+	fs.BoolVar(&opts.PurgeToken, "purge-token", false, "로컬 관리 토큰 파일까지 함께 삭제")
+	fs.BoolVar(&opts.DryRun, "dry-run", false, "실제 삭제 없이 실행 예정 명령만 출력")
+	_ = fs.Parse(args)
+
+	out, err := setup.Teardown(context.Background(), opts, nil)
+	if err != nil {
+		log.Fatalf("원커맨드 제거 실패: %v", err)
 	}
 	fmt.Print(out)
 }

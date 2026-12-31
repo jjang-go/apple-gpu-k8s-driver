@@ -132,3 +132,13 @@ helm upgrade --install apple-gpu ./charts/apple-gpu-k8s-driver \
   --set hostd.endpoint=http://host.orb.internal:9443 \
   --set hostd.existingSecretName=apple-gpu-hostd-token
 ```
+
+## Uninstall / Teardown
+
+To remove the Helm release, token Secret, and macOS `LaunchAgent` in reverse order:
+
+```bash
+apple-gpu-hostd teardown --dry-run                       # preview commands
+apple-gpu-hostd teardown                                 # keep namespace and token file
+apple-gpu-hostd teardown --delete-namespace --purge-token # full cleanup
+```
