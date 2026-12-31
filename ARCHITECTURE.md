@@ -79,6 +79,6 @@ E2E 검증용 경량 Metal 응답 백엔드(`metal-echo-rpc`), `ggml-rpc-server`
 
 ## 횡단 관심사
 
-- **인증:** `adminToken`이 설정된 경우 `/v1/healthz`와 프록시(`/v1/proxy/...`)를 제외한 모든 엔드포인트(`/metrics` 포함)에서 `Authorization: Bearer <token>`을 상수 시간 비교로 검증한다. `apple-gpu-hostd`는 기본적으로 루프백 주소와 루프백 `metal-service` 업스트림만 허용하고, 비-루프백은 `--allow-non-loopback`과 `APPLE_GPU_ADMIN_TOKEN`을 함께 요구하며, 루프백 모드에서는 허용된 `Host` 헤더만 통과시킨다. `metal-service` 프록시는 Claim 전용 토큰을 상수 시간 비교로 검증하고, `ggml-rpc` 데이터플레인은 로컬 루프백 신뢰 전제로 동작한다.
+- **인증:** `/v1/healthz`와 프록시(`/v1/proxy/...`)를 제외한 모든 엔드포인트(`/metrics` 포함)에서 `Authorization: Bearer <token>`을 상수 시간 비교로 검증하며, 관리 토큰이 비어 있으면 `--allow-unauthenticated`(루프백 전용) 없이는 기동·요청을 거부한다(fail-closed). `apple-gpu-hostd`는 기본적으로 루프백 주소와 루프백 `metal-service` 업스트림만 허용하고, 비-루프백은 `--allow-non-loopback`과 `APPLE_GPU_ADMIN_TOKEN`을 함께 요구하며, 루프백 모드에서는 허용된 `Host` 헤더(기본 목록 + `--advertise-host`)만 통과시킨다. `metal-service` 프록시는 Claim 전용 토큰을 상수 시간 비교로 검증하고, 추론 경로 허용 목록만 전달하며(`--metal-service-allow-admin`으로 해제), `Upgrade`를 거부하고, 리스 삭제·만료 시 진행 중 요청을 취소한다. `ggml-rpc` 데이터플레인은 로컬 루프백 신뢰 전제로 동작하며 비-루프백 바인딩은 `--allow-insecure-rpc-non-loopback`을 추가로 요구한다. DRA 드라이버는 `DeviceClass`가 고정한 `mode`를 `ResourceClaim`이 덮어쓰지 못하게 거부하고, `DaemonSet`은 비특권(`capabilities.drop: ALL`)으로 실행된다.
 - **토큰 생성:** `leaseID`, Claim 전용 `token`, `LaunchAgent` 관리 토큰 파일(`0600`)은 `crypto/rand`로 생성한다.
 - **외부 의존성:** `internal/api`, `internal/metal`, `internal/lease`, `internal/backend`, `internal/hostd`, `internal/launchd`, `internal/setup`은 Go 표준 라이브러리만 사용하며, Kubernetes DRA/CDI 의존성은 `internal/dra`와 `cmd/apple-gpu-dra-driver`에만 둔다.

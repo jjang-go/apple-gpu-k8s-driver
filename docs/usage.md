@@ -94,6 +94,9 @@ helm lint charts/apple-gpu-k8s-driver
 ## Security Notes
 
 - `apple-gpu-hostd` binds to loopback (`127.0.0.1`) and allows only loopback `metal-service` upstreams by default; non-loopback targets require both `--allow-non-loopback` and `APPLE_GPU_ADMIN_TOKEN`.
-- `metal-service` proxy requests require a valid, non-expired per-Claim token (`Authorization: Bearer` or `X-API-Key`), strip client auth headers before forwarding upstream, and revoke immediately when the Pod/lease is deleted.
-- `ggml-rpc` has no per-packet token authentication upstream, so it relies on local loopback isolation.
+- An admin token is required even on loopback (an empty `--admin-token-file` is rejected). Use `--allow-unauthenticated` only for local testing.
+- `metal-service` proxy requests require a valid, non-expired per-Claim token (`Authorization: Bearer` or `X-API-Key`), strip client auth headers before forwarding upstream, and revoke immediately when the Pod/lease is deleted (in-flight streams are cancelled too).
+- The `metal-service` proxy only forwards inference routes (for example `POST /v1/chat/completions`, `POST /api/generate`, `GET /api/tags`) and rejects HTTP `Upgrade`. Model management routes such as `/api/pull` or `/api/delete` require `--metal-service-allow-admin`.
+- `ggml-rpc` has no per-packet token authentication upstream, so it relies on local loopback isolation. Binding it to a non-loopback address requires both `--allow-non-loopback` and `--allow-insecure-rpc-non-loopback`.
+- A `ResourceClaim` cannot override the `mode` fixed by its `DeviceClass`.
 - Prefer `APPLE_GPU_ADMIN_TOKEN` / `APPLE_GPU_ADMIN_TOKEN_FILE` and `hostd.existingSecretName` over CLI flags or `--set hostd.adminToken`.

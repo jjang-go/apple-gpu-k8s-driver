@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"path"
 	"sort"
 	"strings"
 
@@ -55,9 +56,15 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.Header.Get("Upgrade") != "" {
+		s.proxy4xx.Add(1)
+		writeError(w, http.StatusForbidden, "upgrade_not_allowed", "metal-service 프록시에서 HTTP Upgrade는 허용되지 않습니다")
+		return
+	}
+
 	leaseID := r.PathValue("leaseID")
 	token := extractClaimToken(r)
-	l, ok := s.manager.AuthorizeLease(leaseID, token)
+	l, leaseCtx, ok := s.manager.AuthorizeLeaseContext(leaseID, token)
 	if !ok || l.Mode != api.ModeMetalService {
 		s.proxy4xx.Add(1)
 		writeError(w, http.StatusUnauthorized, "unauthorized", "유효한 metal-service Claim 토큰이 필요합니다")
@@ -65,12 +72,58 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rest := r.PathValue("rest")
-	targetPath := "/" + strings.TrimPrefix(rest, "/")
-	ctx := context.WithValue(r.Context(), proxyPathKey{}, targetPath)
+	targetPath := path.Clean("/" + strings.TrimPrefix(rest, "/"))
+	if !s.metalServiceAllowAdmin && !isAllowedMetalServiceRoute(r.Method, targetPath) {
+		s.proxy4xx.Add(1)
+		writeError(w, http.StatusForbidden, "route_not_allowed", "허용되지 않은 metal-service 경로 또는 메서드입니다")
+		return
+	}
+
+	// 리스 삭제·만료 시 진행 중인 스트리밍 요청도 즉시 취소한다.
+	reqCtx, cancelReq := context.WithCancel(r.Context())
+	defer cancelReq()
+	stopWatch := context.AfterFunc(leaseCtx, cancelReq)
+	defer stopWatch()
+
+	ctx := context.WithValue(reqCtx, proxyPathKey{}, targetPath)
 
 	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 	s.reverseProxy.ServeHTTP(rec, r.WithContext(ctx))
 	s.recordProxyStatus(rec.status)
+}
+
+var allowedMetalServiceRoutes = map[string]map[string]struct{}{
+	http.MethodGet: {
+		"/v1/models":   {},
+		"/api/tags":    {},
+		"/api/ps":      {},
+		"/api/version": {},
+	},
+	http.MethodPost: {
+		"/v1/chat/completions": {},
+		"/v1/completions":      {},
+		"/v1/embeddings":       {},
+		"/v1/responses":        {},
+		"/api/generate":        {},
+		"/api/chat":            {},
+		"/api/embed":           {},
+		"/api/embeddings":      {},
+		"/api/show":            {},
+	},
+	http.MethodHead: {
+		"/":          {},
+		"/v1/models": {},
+		"/api/tags":  {},
+	},
+}
+
+func isAllowedMetalServiceRoute(method, cleanedPath string) bool {
+	routes, ok := allowedMetalServiceRoutes[method]
+	if !ok {
+		return false
+	}
+	_, allowed := routes[cleanedPath]
+	return allowed
 }
 
 func joinProxyPath(basePath, targetPath string) string {

@@ -60,9 +60,12 @@ func main() {
 	}
 
 	var (
-		listenAddr           = flag.String("listen", "127.0.0.1:9443", "HTTP API 바인딩 주소")
-		allowNonLoopback     = flag.Bool("allow-non-loopback", false, "비-루프백 바인딩 허용 (관리 토큰 필수)")
-		adminToken           = flag.String("admin-token", os.Getenv("APPLE_GPU_ADMIN_TOKEN"), "관리 API Bearer 토큰 (환경변수 APPLE_GPU_ADMIN_TOKEN 권장)")
+		listenAddr                  = flag.String("listen", "127.0.0.1:9443", "HTTP API 바인딩 주소")
+		allowNonLoopback            = flag.Bool("allow-non-loopback", false, "비-루프백 바인딩 허용 (관리 토큰 필수)")
+		allowInsecureRPCNonLoopback = flag.Bool("allow-insecure-rpc-non-loopback", false, "비-루프백 ggml-rpc 바인딩 허용 (무인증 프로토콜, 위험)")
+		allowUnauthenticated        = flag.Bool("allow-unauthenticated", false, "루프백 전용 무인증 모드 허용 (로컬 테스트용)")
+		metalServiceAllowAdmin      = flag.Bool("metal-service-allow-admin", false, "metal-service 프록시에서 추론 외 관리 API 허용")
+		adminToken                  = flag.String("admin-token", os.Getenv("APPLE_GPU_ADMIN_TOKEN"), "관리 API Bearer 토큰 (환경변수 APPLE_GPU_ADMIN_TOKEN 권장)")
 		adminTokenFile       = flag.String("admin-token-file", os.Getenv("APPLE_GPU_ADMIN_TOKEN_FILE"), "관리 API Bearer 토큰 파일 경로")
 		rpcServerBin         = flag.String("rpc-server-bin", "rpc-server", "ggml-rpc 서버 바이너리 경로")
 		rpcBindHost          = flag.String("rpc-bind-host", "127.0.0.1", "ggml-rpc 서버 바인딩 호스트")
@@ -87,8 +90,11 @@ func main() {
 	}
 
 	if !*printDevice {
-		if err := validateBindConfig(*listenAddr, *rpcBindHost, resolvedToken, *allowNonLoopback); err != nil {
+		if err := validateBindConfig(*listenAddr, *rpcBindHost, resolvedToken, *allowNonLoopback, *allowInsecureRPCNonLoopback, *allowUnauthenticated); err != nil {
 			log.Fatalf("바인딩 설정 거부: %v", err)
+		}
+		if !isLoopbackHost(*rpcBindHost) {
+			log.Printf("경고: ggml-rpc는 무인증 프로토콜입니다. 비-루프백(%s) 바인딩은 신뢰된 네트워크에서만 사용하세요.", *rpcBindHost)
 		}
 	}
 
@@ -151,10 +157,13 @@ func main() {
 	}
 
 	apiServer := hostd.NewServer(mgr, hostd.Config{
-		AdminToken:           resolvedToken,
-		AllowAnyHost:         *allowNonLoopback,
-		MetalServiceUpstream: msBackend.Upstream(),
-		TelemetryProvider:    metal.NewSystemTelemetryProvider(),
+		AdminToken:             resolvedToken,
+		AllowedHosts:           []string{*advertiseHost},
+		AllowAnyHost:           *allowNonLoopback,
+		AllowUnauthenticated:   *allowUnauthenticated,
+		MetalServiceUpstream:   msBackend.Upstream(),
+		MetalServiceAllowAdmin: *metalServiceAllowAdmin,
+		TelemetryProvider:      metal.NewSystemTelemetryProvider(),
 	})
 	httpServer := &http.Server{
 		Addr:              *listenAddr,
@@ -352,7 +361,11 @@ func resolveAdminToken(inline, filePath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(raw)), nil
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return "", fmt.Errorf("토큰 파일(%s)이 비어 있습니다", filePath)
+	}
+	return token, nil
 }
 
 func buildAdvertiseBaseURL(listenAddr, advertiseHost string) string {
@@ -366,17 +379,22 @@ func buildAdvertiseBaseURL(listenAddr, advertiseHost string) string {
 	return "http://" + net.JoinHostPort(host, port)
 }
 
-func validateBindConfig(listenAddr, rpcBindHost, adminToken string, allowNonLoopback bool) error {
+func validateBindConfig(listenAddr, rpcBindHost, adminToken string, allowNonLoopback, allowInsecureRPCNonLoopback, allowUnauthenticated bool) error {
 	listenHost, _, err := net.SplitHostPort(listenAddr)
 	if err != nil {
 		return fmt.Errorf("잘못된 --listen 주소(%q): %w", listenAddr, err)
 	}
-	nonLoopback := !isLoopbackHost(listenHost) || !isLoopbackHost(rpcBindHost)
-	if nonLoopback && !allowNonLoopback {
-		return fmt.Errorf("비-루프백 바인딩(listen=%s, rpcBind=%s)은 기본 차단됩니다. 필요하면 --allow-non-loopback과 APPLE_GPU_ADMIN_TOKEN을 함께 지정하세요", listenHost, rpcBindHost)
+	if !isLoopbackHost(listenHost) && !allowNonLoopback {
+		return fmt.Errorf("비-루프백 바인딩(listen=%s)은 기본 차단됩니다. 필요하면 --allow-non-loopback과 APPLE_GPU_ADMIN_TOKEN을 함께 지정하세요", listenHost)
+	}
+	if !isLoopbackHost(rpcBindHost) && (!allowNonLoopback || !allowInsecureRPCNonLoopback) {
+		return fmt.Errorf("ggml-rpc는 무인증 프로토콜이므로 비-루프백 바인딩(rpcBind=%s)은 기본 차단됩니다. 신뢰된 네트워크에서만 --allow-non-loopback과 --allow-insecure-rpc-non-loopback을 함께 지정하세요", rpcBindHost)
 	}
 	if allowNonLoopback && adminToken == "" {
 		return errors.New("--allow-non-loopback 사용 시 APPLE_GPU_ADMIN_TOKEN(또는 --admin-token)이 필수입니다")
+	}
+	if adminToken == "" && !allowUnauthenticated {
+		return errors.New("관리 토큰이 비어 있습니다. APPLE_GPU_ADMIN_TOKEN 또는 --admin-token-file을 지정하세요(로컬 테스트 전용 무인증은 --allow-unauthenticated)")
 	}
 	return nil
 }

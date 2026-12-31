@@ -46,6 +46,8 @@ type Config struct {
 type leaseEntry struct {
 	lease  api.Lease
 	handle backend.Handle
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // Manager는 Claim 단위 GPU 메모리 예산 예약, 백엔드 수명주기, 만료 회수를 관리한다.
@@ -238,11 +240,14 @@ func (m *Manager) Create(ctx context.Context, req api.CreateLeaseRequest) (api.L
 		ExpiresAt: now.Add(ttl),
 	}
 
+	leaseCtx, leaseCancel := context.WithCancel(context.Background())
 	m.mu.Lock()
 	delete(m.pending, req.ClaimUID)
 	m.leases[req.ClaimUID] = &leaseEntry{
 		lease:  created,
 		handle: handle,
+		ctx:    leaseCtx,
+		cancel: leaseCancel,
 	}
 	m.mu.Unlock()
 
@@ -263,7 +268,13 @@ func (m *Manager) Delete(ctx context.Context, claimUID string) error {
 	}
 	m.mu.Unlock()
 
-	if !ok || entry.handle.Stop == nil {
+	if !ok {
+		return nil
+	}
+	if entry.cancel != nil {
+		entry.cancel()
+	}
+	if entry.handle.Stop == nil {
 		return nil
 	}
 	return entry.handle.Stop(ctx)
@@ -289,8 +300,14 @@ func (m *Manager) List() []api.Lease {
 
 // AuthorizeLease는 leaseID와 Claim 토큰을 상수 시간으로 검증하고 만료되지 않은 리스를 반환한다.
 func (m *Manager) AuthorizeLease(leaseID, token string) (api.Lease, bool) {
+	l, _, ok := m.AuthorizeLeaseContext(leaseID, token)
+	return l, ok
+}
+
+// AuthorizeLeaseContext는 leaseID와 Claim 토큰을 상수 시간으로 검증하고 만료되지 않은 리스와 취소 컨텍스트를 반환한다.
+func (m *Manager) AuthorizeLeaseContext(leaseID, token string) (api.Lease, context.Context, bool) {
 	if leaseID == "" || token == "" {
-		return api.Lease{}, false
+		return api.Lease{}, nil, false
 	}
 	now := m.now()
 
@@ -301,14 +318,18 @@ func (m *Manager) AuthorizeLease(leaseID, token string) (api.Lease, bool) {
 			continue
 		}
 		if now.After(entry.lease.ExpiresAt) {
-			return api.Lease{}, false
+			return api.Lease{}, nil, false
 		}
 		if subtle.ConstantTimeCompare([]byte(token), []byte(entry.lease.Token)) != 1 {
-			return api.Lease{}, false
+			return api.Lease{}, nil, false
 		}
-		return entry.lease, true
+		ctx := entry.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		return entry.lease, ctx, true
 	}
-	return api.Lease{}, false
+	return api.Lease{}, nil, false
 }
 
 // ActiveCountsByMode는 등록된 백엔드 모드별 활성 리스 개수를 반환한다.
@@ -345,6 +366,9 @@ func (m *Manager) ReapExpired(ctx context.Context) int {
 	m.mu.Unlock()
 
 	for _, entry := range expired {
+		if entry.cancel != nil {
+			entry.cancel()
+		}
 		if entry.handle.Stop != nil {
 			_ = entry.handle.Stop(ctx)
 		}
@@ -365,6 +389,9 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 
 	var errs []error
 	for _, entry := range entries {
+		if entry.cancel != nil {
+			entry.cancel()
+		}
 		if entry.handle.Stop != nil {
 			if err := entry.handle.Stop(ctx); err != nil {
 				errs = append(errs, err)

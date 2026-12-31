@@ -211,26 +211,37 @@ func (d *Driver) HandleError(ctx context.Context, err error, msg string) {
 
 func parseOpaqueConfig(configs []resourceapi.DeviceAllocationConfiguration, driverName string) (OpaqueConfig, error) {
 	var out OpaqueConfig
-	apply := func(cfg resourceapi.DeviceAllocationConfiguration) error {
+	var classMode api.Mode
+	apply := func(cfg resourceapi.DeviceAllocationConfiguration, isClass bool) error {
 		if cfg.Opaque == nil || cfg.Opaque.Driver != driverName || len(cfg.Opaque.Parameters.Raw) == 0 {
 			return nil
+		}
+		var next OpaqueConfig
+		if err := json.Unmarshal(cfg.Opaque.Parameters.Raw, &next); err != nil {
+			return fmt.Errorf("opaque 설정 디코딩 실패: %w", err)
+		}
+		if !isClass && classMode != "" && next.Mode != "" && next.Mode != classMode {
+			return fmt.Errorf("ResourceClaim이 DeviceClass의 mode(%s)를 %s(으)로 덮어쓸 수 없습니다", classMode, next.Mode)
 		}
 		if err := json.Unmarshal(cfg.Opaque.Parameters.Raw, &out); err != nil {
 			return fmt.Errorf("opaque 설정 디코딩 실패: %w", err)
 		}
+		if isClass && next.Mode != "" {
+			classMode = next.Mode
+		}
 		return nil
 	}
-	// DeviceClass 기본 설정(FromClass)을 먼저 적용하고, Claim별 설정(FromClaim 등)으로 덮어쓴다.
+	// DeviceClass 기본 설정(FromClass)을 먼저 적용하고, Claim별 설정(FromClaim 등)으로 mode 외 필드만 덮어쓴다.
 	for _, cfg := range configs {
 		if cfg.Source == resourceapi.AllocationConfigSourceClass {
-			if err := apply(cfg); err != nil {
+			if err := apply(cfg, true); err != nil {
 				return OpaqueConfig{}, err
 			}
 		}
 	}
 	for _, cfg := range configs {
 		if cfg.Source != resourceapi.AllocationConfigSourceClass {
-			if err := apply(cfg); err != nil {
+			if err := apply(cfg, false); err != nil {
 				return OpaqueConfig{}, err
 			}
 		}

@@ -188,18 +188,62 @@ func TestServerHostHeaderGuard(t *testing.T) {
 		t.Fatalf("비허용 Host 상태 코드 오류: got %d want 403", resp.StatusCode)
 	}
 
-	// 허용된 호스트(host.orb.internal)는 200이어야 한다.
-	req, err = http.NewRequest(http.MethodGet, ts.URL+"/v1/healthz", nil)
-	if err != nil {
-		t.Fatalf("요청 생성 실패: %v", err)
+	// 허용된 호스트(host.orb.internal, host.lima.internal)는 200이어야 한다.
+	for _, host := range []string{"host.orb.internal:19443", "host.lima.internal:9443"} {
+		req, err = http.NewRequest(http.MethodGet, ts.URL+"/v1/healthz", nil)
+		if err != nil {
+			t.Fatalf("요청 생성 실패: %v", err)
+		}
+		req.Host = host
+		resp, err = client.Do(req)
+		if err != nil {
+			t.Fatalf("요청 실행 실패: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("허용 Host(%s) 상태 코드 오류: got %d want 200", host, resp.StatusCode)
+		}
 	}
-	req.Host = "host.orb.internal:19443"
-	resp, err = client.Do(req)
+
+	// 빈 AdminToken + AllowUnauthenticated=false 는 fail-closed(401)여야 한다.
+	resp, err = client.Get(ts.URL + "/v1/device")
+	if err != nil {
+		t.Fatalf("fail-closed device 호출 실패: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("빈 토큰 기본 거부 상태 코드 오류: got %d want 401", resp.StatusCode)
+	}
+}
+
+func TestServerCustomAllowedHosts(t *testing.T) {
+	provider := metal.FakeProvider{
+		Info: metal.Info{
+			Name:                          "Apple M4 Pro",
+			RegistryID:                    1,
+			HasUnifiedMemory:              true,
+			RecommendedMaxWorkingSetBytes: 4096 * 1024 * 1024,
+		},
+	}
+	mgr, err := lease.NewManager(provider, []backend.Backend{stubBackend{}}, lease.Config{})
+	if err != nil {
+		t.Fatalf("NewManager 실패: %v", err)
+	}
+	srv := NewServer(mgr, Config{
+		AdminToken:   "tok",
+		AllowedHosts: []string{"custom-host.internal"},
+	})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/healthz", nil)
+	req.Host = "custom-host.internal:9443"
+	resp, err := ts.Client().Do(req)
 	if err != nil {
 		t.Fatalf("요청 실행 실패: %v", err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("허용 Host 상태 코드 오류: got %d want 200", resp.StatusCode)
+		t.Fatalf("AllowedHosts 호스트 상태 코드 오류: got %d want 200", resp.StatusCode)
 	}
 }

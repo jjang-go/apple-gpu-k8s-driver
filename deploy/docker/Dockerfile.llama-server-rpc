@@ -3,7 +3,7 @@
 #   docker build --platform linux/arm64 -f deploy/docker/Dockerfile.llama-server-rpc -t llama-server-rpc:v1.2.0 .
 FROM debian:bookworm-slim AS builder
 
-ARG LLAMA_CPP_REF=v1.2.0
+ARG LLAMA_CPP_COMMIT=7b923e60af99239b876f33c192b736623ab573cf
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential \
@@ -12,7 +12,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-RUN git clone --depth 1 --branch "${LLAMA_CPP_REF}" https://github.com/ggml-org/llama.cpp.git /src
+RUN git init /src \
+    && git -C /src remote add origin https://github.com/ggml-org/llama.cpp.git \
+    && git -C /src fetch --depth 1 origin "${LLAMA_CPP_COMMIT}" \
+    && git -C /src checkout --detach FETCH_HEAD \
+    && [ "$(git -C /src rev-parse HEAD)" = "${LLAMA_CPP_COMMIT}" ]
 
 RUN cmake -S /src -B /src/build \
       -DCMAKE_BUILD_TYPE=Release \

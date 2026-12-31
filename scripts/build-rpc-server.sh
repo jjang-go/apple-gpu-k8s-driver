@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # macOS Apple Silicon용 Metal 활성화 llama.cpp rpc-server 빌드 헬퍼.
-# 기본값: LLAMA_CPP_REF=v1.2.0, OUT_BIN=./bin/rpc-server
+# 기본값: LLAMA_CPP_COMMIT=7b923e60af99239b876f33c192b736623ab573cf (v1.2.0), OUT_BIN=./bin/rpc-server
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORKDIR="${TMPDIR:-/tmp}/llama-cpp-build-$$"
-LLAMA_CPP_REF="${LLAMA_CPP_REF:-v1.2.0}"
+LLAMA_CPP_COMMIT="${LLAMA_CPP_COMMIT:-7b923e60af99239b876f33c192b736623ab573cf}"
 OUT_BIN="${OUT_BIN:-${REPO_ROOT}/bin/rpc-server}"
+
+if ! [[ "$LLAMA_CPP_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "유효하지 않은 LLAMA_CPP_COMMIT(40자리 소문자 hex SHA 필요): ${LLAMA_CPP_COMMIT}" >&2
+  exit 1
+fi
 
 cleanup() {
   rm -rf "$WORKDIR"
@@ -19,7 +24,16 @@ if ! command -v cmake >/dev/null 2>&1; then
 fi
 
 mkdir -p "$(dirname "$OUT_BIN")"
-git clone --depth 1 --branch "$LLAMA_CPP_REF" https://github.com/ggml-org/llama.cpp.git "$WORKDIR"
+mkdir -p "$(dirname "$OUT_BIN")" "$WORKDIR"
+git init "$WORKDIR"
+git -C "$WORKDIR" remote add origin https://github.com/ggml-org/llama.cpp.git
+git -C "$WORKDIR" fetch --depth 1 origin "$LLAMA_CPP_COMMIT"
+git -C "$WORKDIR" checkout --detach FETCH_HEAD
+ACTUAL_COMMIT="$(git -C "$WORKDIR" rev-parse HEAD)"
+if [ "$ACTUAL_COMMIT" != "$LLAMA_CPP_COMMIT" ]; then
+  echo "체크아웃 커밋 불일치: expected=${LLAMA_CPP_COMMIT} actual=${ACTUAL_COMMIT}" >&2
+  exit 1
+fi
 cmake -S "$WORKDIR" -B "$WORKDIR/build" \
   -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=OFF \
@@ -40,4 +54,4 @@ else
 fi
 
 chmod +x "$OUT_BIN"
-echo "빌드 완료: $OUT_BIN (llama.cpp ${LLAMA_CPP_REF})"
+echo "빌드 완료: $OUT_BIN (llama.cpp ${LLAMA_CPP_COMMIT})"
