@@ -132,3 +132,13 @@ helm upgrade --install apple-gpu ./charts/apple-gpu-k8s-driver \
   --set hostd.endpoint=http://host.orb.internal:9443 \
   --set hostd.existingSecretName=apple-gpu-hostd-token
 ```
+
+## 제거 (Teardown)
+
+Helm 릴리스, 토큰 Secret, macOS `LaunchAgent`를 `setup`의 역순으로 한 번에 정리합니다.
+
+```bash
+apple-gpu-hostd teardown --dry-run                       # 실행 예정 명령 미리 보기
+apple-gpu-hostd teardown                                 # 네임스페이스·토큰 파일 보존
+apple-gpu-hostd teardown --delete-namespace --purge-token # 네임스페이스·토큰까지 완전 삭제
+```
