@@ -52,6 +52,15 @@ spec:
 - [job-batch-summary.yaml](../deploy/examples/job-batch-summary.yaml) — `apple-gpu-service`(`8Gi`) 배치 추론 `Job`
 - [deployment-llama-gateway.yaml](../deploy/examples/deployment-llama-gateway.yaml) — 공유 `llama-server` 게이트웨이 Deployment + Service (`apple-gpu-rpc`)
 
+## 상태 진단 및 버전 확인
+
+```bash
+apple-gpu-hostd doctor
+apple-gpu-hostd version
+```
+
+`apple-gpu-hostd doctor`는 `hostd`(`/v1/healthz`), 관리 토큰 파일 권한(`0600`), `rpc-server`, `metal-service` 업스트림, Kubernetes `ResourceSlice`·`DeviceClass` 상태를 한 번에 점검합니다. `FAIL` 항목이 있으면 종료 코드 1을 반환합니다.
+
 ## Prometheus 메트릭 조회
 
 ```bash

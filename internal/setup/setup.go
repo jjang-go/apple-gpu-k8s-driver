@@ -227,6 +227,31 @@ func buildK8sCommands(opts Options) (nsArgs, secretArgs, helmArgs []string) {
 	return nsArgs, secretArgs, helmArgs
 }
 
+// DetectAdvertiseHost는 로컬 컨테이너 런타임(OrbStack, Docker Desktop, Colima/Lima, k3d)을 확인해
+// K8s 클러스터에서 macOS 루프백으로 닿는 기본 호스트 DNS 이름을 반환한다.
+func DetectAdvertiseHost(ctx context.Context, runner Runner) string {
+	if runner == nil {
+		runner = execRunner{}
+	}
+	if _, err := runner.LookPath("docker"); err == nil {
+		if out, runErr := runner.Run(ctx, nil, "docker", "info", "--format", "{{.OperatingSystem}}"); runErr == nil {
+			lower := strings.ToLower(out)
+			switch {
+			case strings.Contains(lower, "orbstack"):
+				return "host.orb.internal"
+			case strings.Contains(lower, "docker desktop"):
+				return "host.docker.internal"
+			case strings.Contains(lower, "colima"), strings.Contains(lower, "lima"):
+				return "host.lima.internal"
+			}
+		}
+	}
+	if _, err := runner.LookPath("k3d"); err == nil {
+		return "host.k3d.internal"
+	}
+	return "host.orb.internal"
+}
+
 func hostdEndpointURL(advertiseHost, listenAddr string) string {
 	port := "9443"
 	if idx := strings.LastIndex(listenAddr, ":"); idx >= 0 && idx+1 < len(listenAddr) {

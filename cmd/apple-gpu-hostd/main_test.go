@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -48,5 +49,12 @@ func TestResolveAdminTokenAndAdvertiseURL(t *testing.T) {
 	}
 	if got := buildAdvertiseBaseURL("127.0.0.1:19443", "host.orb.internal"); got != "http://host.orb.internal:19443" {
 		t.Fatalf("Advertise URL 불일치: got=%q", got)
+	}
+}
+
+func TestVersionString(t *testing.T) {
+	got := versionString()
+	if !strings.HasPrefix(got, "apple-gpu-hostd ") || !strings.Contains(got, "(") {
+		t.Fatalf("버전 문자열 형식 불일치: %q", got)
 	}
 }

@@ -89,11 +89,16 @@ jobs:
           cache: true
 
       - name: DRA 드라이버 정적 크로스 컴파일
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          LDFLAGS="-s -w -X main.version=v${VERSION} -X main.commit=${SHORT_SHA}"
           mkdir -p bin/linux/arm64 bin/linux/amd64
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o bin/linux/arm64/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/linux/amd64/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="$LDFLAGS" -o bin/linux/arm64/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$LDFLAGS" -o bin/linux/amd64/apple-gpu-dra-driver ./cmd/apple-gpu-dra-driver
 
       - uses: docker/setup-qemu-action@v3
 
@@ -183,11 +188,14 @@ jobs:
       - name: macOS apple-gpu-hostd 및 rpc-server 빌드·링크 검증
         env:
           VERSION: ${{ needs.validate.outputs.version }}
+          COMMIT_SHA: ${{ github.sha }}
           LLAMA_CPP_REF: ${{ env.LLAMA_CPP_REF }}
         run: |
           set -euo pipefail
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          LDFLAGS="-s -w -X main.version=v${VERSION} -X main.commit=${SHORT_SHA}"
           mkdir -p dist
-          CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/apple-gpu-hostd ./cmd/apple-gpu-hostd
+          CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="$LDFLAGS" -o dist/apple-gpu-hostd ./cmd/apple-gpu-hostd
           OUT_BIN=dist/rpc-server LLAMA_CPP_REF="$LLAMA_CPP_REF" ./scripts/build-rpc-server.sh
           file dist/apple-gpu-hostd | grep -q "arm64"
           otool -L dist/apple-gpu-hostd | grep -q "Metal.framework"
