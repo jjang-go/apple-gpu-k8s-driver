@@ -56,9 +56,9 @@ DRA 드라이버 배포용 Helm 차트. `DeviceClass` 3종(`gpu.apple.com`, `app
 
 격리된 `k3d-apple-gpu-dev` 클러스터 설정(containerd v3 CDI 드롭인), `apple-gpu-dra-driver` 멀티아키텍처 Dockerfile(`Dockerfile.dra-driver`), `ggml-rpc` 활성화 `llama-server` Dockerfile(`Dockerfile.llama-server-rpc`), 사용자 예제 매니페스트 5종(`pod-metal-service.yaml`, `pod-llama-rpc.yaml`, `deployment-openai-app.yaml`, `job-batch-summary.yaml`, `deployment-llama-gateway.yaml`)을 둔다.
 
-### `test/cmd/metal-echo-rpc`, `scripts`, `Formula`
+### `test/cmd/metal-echo-rpc`, `scripts`
 
-E2E 검증용 경량 Metal 응답 백엔드(`metal-echo-rpc`), `ggml-rpc-server` 빌드 스크립트(`build-rpc-server.sh`), 격리된 k3d E2E 스크립트(`e2e-k3d.sh`), Homebrew Formula 렌더 스크립트(`render-homebrew-formula.sh`), `Formula/apple-gpu-hostd.rb`를 둔다.
+E2E 검증용 경량 Metal 응답 백엔드(`metal-echo-rpc`), `ggml-rpc-server` 빌드 스크립트(`build-rpc-server.sh`), 격리된 k3d E2E 스크립트(`e2e-k3d.sh`), Homebrew Formula 렌더 스크립트(`render-homebrew-formula.sh`)를 둔다.
 
 ## 불변조건
 
