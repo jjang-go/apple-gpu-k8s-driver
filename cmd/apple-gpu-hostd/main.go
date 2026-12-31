@@ -23,11 +23,23 @@ import (
 	"github.com/jjang-go/apple-gpu-k8s-driver/internal/setup"
 )
 
+var (
+	version = "dev"
+	commit  = "none"
+)
+
+func versionString() string {
+	return fmt.Sprintf("apple-gpu-hostd %s (%s)", version, commit)
+}
+
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "setup":
 			runSetup(os.Args[2:])
+			return
+		case "doctor":
+			runDoctor(os.Args[2:])
 			return
 		case "install":
 			runInstall(os.Args[2:])
@@ -37,6 +49,9 @@ func main() {
 			return
 		case "uninstall":
 			runUninstall(os.Args[2:])
+			return
+		case "version":
+			fmt.Println(versionString())
 			return
 		}
 	}
@@ -54,8 +69,14 @@ func main() {
 		leaseTTL             = flag.Duration("lease-ttl", 15*time.Minute, "기본 리스 TTL")
 		reapInterval         = flag.Duration("reap-interval", 30*time.Second, "만료 리스 회수 주기")
 		printDevice          = flag.Bool("print-device", false, "Metal 디바이스 정보를 JSON으로 출력하고 종료")
+		printVersion         = flag.Bool("version", false, "버전 정보를 출력하고 종료")
 	)
 	flag.Parse()
+
+	if *printVersion {
+		fmt.Println(versionString())
+		return
+	}
 
 	resolvedToken, err := resolveAdminToken(*adminToken, *adminTokenFile)
 	if err != nil {
@@ -175,6 +196,7 @@ func runSetup(args []string) {
 	if err != nil {
 		log.Fatalf("기본 setup 설정 실패: %v", err)
 	}
+	opts.Launchd.AdvertiseHost = setup.DetectAdvertiseHost(context.Background(), nil)
 
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
 	fs.StringVar(&opts.Launchd.ListenAddr, "listen", opts.Launchd.ListenAddr, "HTTP API 바인딩 주소")
@@ -205,6 +227,33 @@ func runSetup(args []string) {
 		log.Fatalf("원커맨드 설치 실패: %v", err)
 	}
 	fmt.Print(out)
+}
+
+func runDoctor(args []string) {
+	exe, err := os.Executable()
+	if err != nil {
+		log.Fatalf("실행 파일 경로 확인 실패: %v", err)
+	}
+	def, err := launchd.DefaultConfig(exe)
+	if err != nil {
+		log.Fatalf("기본 설정 조회 실패: %v", err)
+	}
+
+	var opts setup.DoctorOptions
+	fs := flag.NewFlagSet("doctor", flag.ExitOnError)
+	fs.StringVar(&opts.ListenAddr, "listen", def.ListenAddr, "hostd HTTP API 주소")
+	fs.StringVar(&opts.MetalServiceUpstream, "metal-service-upstream", def.MetalServiceUpstream, "metal-service 업스트림 URL")
+	fs.StringVar(&opts.RPCServerBin, "rpc-server-bin", def.RPCServerBin, "ggml-rpc 서버 바이너리 경로")
+	fs.StringVar(&opts.TokenFile, "admin-token-file", def.TokenFile, "관리 토큰 파일 경로")
+	fs.StringVar(&opts.Kubeconfig, "kubeconfig", "", "kubectl kubeconfig 경로")
+	fs.StringVar(&opts.Context, "context", "", "kubectl 컨텍스트 이름")
+	_ = fs.Parse(args)
+
+	results, allOK := setup.RunDoctor(context.Background(), opts, nil, nil)
+	fmt.Print(setup.FormatDoctorReport(results))
+	if !allOK {
+		os.Exit(1)
+	}
 }
 
 func runInstall(args []string) {

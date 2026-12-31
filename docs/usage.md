@@ -52,6 +52,15 @@ spec:
 - [job-batch-summary.yaml](../deploy/examples/job-batch-summary.yaml) — Batch inference `Job` with `apple-gpu-service` (`8Gi`)
 - [deployment-llama-gateway.yaml](../deploy/examples/deployment-llama-gateway.yaml) — Shared `llama-server` gateway Deployment + Service (`apple-gpu-rpc`)
 
+## Diagnostics & Version
+
+```bash
+apple-gpu-hostd doctor
+apple-gpu-hostd version
+```
+
+`apple-gpu-hostd doctor` checks `hostd` (`/v1/healthz`), admin token file permissions (`0600`), `rpc-server`, the `metal-service` upstream, and Kubernetes `ResourceSlice` / `DeviceClass` status. It exits non-zero if any check fails (`FAIL`).
+
 ## Prometheus Metrics
 
 ```bash

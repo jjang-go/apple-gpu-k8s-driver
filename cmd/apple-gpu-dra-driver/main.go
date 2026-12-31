@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -20,6 +21,15 @@ import (
 	"github.com/jjang-go/apple-gpu-k8s-driver/internal/api"
 	"github.com/jjang-go/apple-gpu-k8s-driver/internal/dra"
 )
+
+var (
+	version = "dev"
+	commit  = "none"
+)
+
+func versionString() string {
+	return fmt.Sprintf("apple-gpu-dra-driver %s (%s)", version, commit)
+}
 
 func envOrDefault(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
@@ -51,12 +61,19 @@ func main() {
 		pluginsDir        = flag.String("kubelet-plugins-dir", envOrDefault("KUBELET_PLUGINS_DIRECTORY_PATH", "/var/lib/kubelet/plugins"), "kubelet 플러그인 데이터 디렉터리")
 		kubeconfigPath    = flag.String("kubeconfig", os.Getenv("KUBECONFIG"), "클러스터 외부 실행 시 kubeconfig 경로")
 		reconcileInterval = flag.Duration("reconcile-interval", envDurationOrDefault("RECONCILE_INTERVAL", 5*time.Minute), "리스 갱신 및 ResourceSlice 동기화 주기")
+		printVersion      = flag.Bool("version", false, "버전 정보를 출력하고 종료")
 	)
 	flag.Parse()
+
+	if *printVersion {
+		fmt.Println(versionString())
+		return
+	}
 
 	if *nodeName == "" {
 		klog.Fatal("NODE_NAME 또는 --node-name이 필요합니다")
 	}
+	klog.Infof("%s 시작", versionString())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

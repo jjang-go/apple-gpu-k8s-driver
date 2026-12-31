@@ -1,6 +1,6 @@
 # 아키텍처
 
-- 마지막 점검: 2026-12-30
+- 마지막 점검: 2026-12-31
 
 ## 조감도
 
@@ -10,7 +10,7 @@
 
 ### `cmd/apple-gpu-hostd`
 
-macOS 호스트 데몬 진입점. `setup`/`install`/`status`/`uninstall` 서브커맨드, 플래그·토큰 파일 파싱, `--print-device` 출력, 주기적 만료 리스 회수 루프, HTTP 서버와 시그널 기반 정상 종료를 조합한다.
+macOS 호스트 데몬 진입점. `setup`/`doctor`/`install`/`status`/`uninstall`/`version` 서브커맨드, 플래그·토큰 파일 파싱, `--print-device`·`--version` 출력, 주기적 만료 리스 회수 루프, HTTP 서버와 시그널 기반 정상 종료를 조합한다.
 
 ### `cmd/apple-gpu-dra-driver`
 
@@ -42,7 +42,7 @@ macOS `LaunchAgent` 설치·상태·제거 헬퍼. `0600` 토큰 파일 생성·
 
 ### `internal/setup`
 
-원커맨드 설치(`apple-gpu-hostd setup`) 헬퍼. `LaunchAgent` 설치와 `kubectl`(Namespace·Secret `--from-file`)·`helm upgrade --install` 실행을 순차 오케스트레이션한다. 핵심 이름: `Options`, `Runner`, `DefaultOptions`, `Run`.
+원커맨드 설치(`apple-gpu-hostd setup`), 호스트 DNS 자동 감지, 환경 진단(`doctor`) 헬퍼. `LaunchAgent` 설치와 `kubectl`(Namespace·Secret `--from-file`)·`helm upgrade --install` 실행을 순차 오케스트레이션하고, 데몬·토큰·백엔드·K8s 리소스 상태를 점검한다. 핵심 이름: `Options`, `Runner`, `DefaultOptions`, `DetectAdvertiseHost`, `Run`, `DoctorOptions`, `CheckResult`, `RunDoctor`, `FormatDoctorReport`.
 
 ### `internal/dra`
 
